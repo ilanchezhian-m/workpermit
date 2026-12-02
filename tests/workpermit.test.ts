@@ -1,0 +1,558 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import bcrypt from "bcryptjs";
+import { prisma } from "@/lib/prisma";
+import { canAccessPermit, createUserSession, getSessionUserFromJwt } from "@/lib/auth";
+import {
+  validatePermitForSubmission,
+  permitFormDataSchema,
+} from "@/lib/validation";
+import {
+  submitPermitWorkflow,
+  processPermitDecision,
+  closeoutPermitWorkflow,
+} from "@/lib/permit-service";
+import { runMaintenanceTick } from "@/lib/scheduler";
+import { generatePermitPdf } from "@/lib/pdf";
+import { buildFullBackupPayload } from "@/lib/backup";
+
+// Import route handlers directly to test full server-side RBAC, validation, and object-level checks
+import { GET as getPermitRoute, PATCH as patchPermitRoute } from "@/app/api/permits/[id]/route";
+import { GET as listPermitsRoute, POST as createPermitRoute } from "@/app/api/permits/route";
+import { POST as decisionRoute } from "@/app/api/permits/[id]/decision/route";
+import { POST as loginRoute } from "@/app/api/auth/login/route";
+import { GET as adminUsersRoute } from "@/app/api/admin/users/route";
+import { GET as publicVerifyRoute } from "@/app/api/verify/[permitNo]/route";
+
+describe("Digital Safe Work Permit System - Security, Workflow & Validation", () => {
+  let adminId: string;
+  let managerAId: string;
+  let managerBId: string;
+  let safetyId: string;
+  let workerAId: string;
+  let workerBId: string;
+
+  let cookieWorkerA: string;
+  let cookieWorkerB: string;
+  let cookieManagerA: string;
+  let cookieManagerB: string;
+  let cookieSafety: string;
+  let cookieAdmin: string;
+
+  let permitAId: string;
+  let permitANo: string;
+  let permitBId: string;
+
+  const testPassword = "Password@123";
+
+  function makeAuthReq(
+    url: string,
+    cookie: string,
+    options?: { method?: string; body?: unknown }
+  ) {
+    return new Request(url, {
+      method: options?.method ?? "GET",
+      headers: {
+        Cookie: `swp_session=${cookie}`,
+        ...(options?.body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: options?.body ? JSON.stringify(options.body) : undefined,
+    });
+  }
+
+  beforeAll(async () => {
+    const hash = await bcrypt.hash(testPassword, 10);
+
+    const createTestUser = async (
+      email: string,
+      name: string,
+      role: string,
+      managerId?: string
+    ) => {
+      return prisma.user.upsert({
+        where: { email },
+        update: {
+          passwordHash: hash,
+          isActive: true,
+          mustChangePassword: false,
+          failedLogins: 0,
+          lockedUntil: null,
+          managerId: managerId ?? null,
+        },
+        create: {
+          email,
+          name,
+          passwordHash: hash,
+          role,
+          isActive: true,
+          mustChangePassword: false,
+          managerId: managerId ?? null,
+        },
+      });
+    };
+
+    const admin = await createTestUser("test-admin@hlmando.local", "Test Admin", "ADMIN");
+    const mgrA = await createTestUser("test-mgr-a@hlmando.local", "Test Manager A", "MANAGER");
+    const mgrB = await createTestUser("test-mgr-b@hlmando.local", "Test Manager B", "MANAGER");
+    const safety = await createTestUser("test-safety@hlmando.local", "Test Safety ESH", "SAFETY");
+    const wrkA = await createTestUser(
+      "test-worker-a@anand.local",
+      "Test Worker A",
+      "WORKER",
+      mgrA.id
+    );
+    const wrkB = await createTestUser(
+      "test-worker-b@anand.local",
+      "Test Worker B",
+      "WORKER",
+      mgrB.id
+    );
+
+    adminId = admin.id;
+    managerAId = mgrA.id;
+    managerBId = mgrB.id;
+    safetyId = safety.id;
+    workerAId = wrkA.id;
+    workerBId = wrkB.id;
+
+    cookieAdmin = (await createUserSession({ userId: adminId })).jwt;
+    cookieManagerA = (await createUserSession({ userId: managerAId })).jwt;
+    cookieManagerB = (await createUserSession({ userId: managerBId })).jwt;
+    cookieSafety = (await createUserSession({ userId: safetyId })).jwt;
+    cookieWorkerA = (await createUserSession({ userId: workerAId })).jwt;
+    cookieWorkerB = (await createUserSession({ userId: workerBId })).jwt;
+
+    // Create two test permits: Permit A (Worker A -> Manager A) and Permit B (Worker B -> Manager B)
+    const now = new Date();
+    const validFrom = new Date(now.getTime() + 10 * 60 * 1000);
+    const validTo = new Date(now.getTime() + 5 * 3600 * 1000);
+
+    const baseForm = permitFormDataSchema.parse({
+      contractorName: "Anand",
+      workingAtHeight: {
+        approxHeightMeters: "3.5",
+        hazards: ["Falling of object"],
+        controls: ["Secured ladder", "Full body harness"],
+      },
+      hotWork: { controls: ["Fire extinguisher", "Barricading"] },
+      ppe: { items: ["Helmet", "Safety shoes"] },
+      contractorDeclaration: {
+        accepted: true,
+        name: "Test Worker A",
+        signature: "Test Worker A",
+        timestamp: now.toISOString(),
+      },
+    });
+
+    const pA = await prisma.permit.create({
+      data: {
+        permitNo: `DRAFT-TEST-A-${Date.now()}`,
+        status: "DRAFT",
+        createdById: workerAId,
+        assignedManagerId: managerAId,
+        areaOfWork: "Assembly Line 1",
+        validFrom,
+        validTo,
+        workTypes: JSON.stringify(["WORKING_AT_HEIGHT", "HOT_WORK"]),
+        formData: JSON.stringify(baseForm),
+        persons: {
+          create: [{ name: "Worker Person A", age: 27, signature: "Worker Person A" }],
+        },
+      },
+    });
+    permitAId = pA.id;
+
+    const pB = await prisma.permit.create({
+      data: {
+        permitNo: `SWP-TEST-B-${Date.now()}`,
+        status: "PENDING_MANAGER",
+        createdById: workerBId,
+        assignedManagerId: managerBId,
+        areaOfWork: "Paint Shop",
+        validFrom,
+        validTo,
+        submittedAt: now,
+        workTypes: JSON.stringify(["HOT_WORK"]),
+        formData: JSON.stringify(baseForm),
+        persons: {
+          create: [{ name: "Worker Person B", age: 30, signature: "Worker Person B" }],
+        },
+      },
+    });
+    permitBId = pB.id;
+  });
+
+  afterAll(async () => {
+    await prisma.permit.deleteMany({
+      where: { createdById: { in: [workerAId, workerBId] } },
+    });
+    await prisma.userSession.deleteMany({
+      where: {
+        userId: { in: [adminId, managerAId, managerBId, safetyId, workerAId, workerBId] },
+      },
+    });
+    await prisma.user.deleteMany({
+      where: {
+        id: { in: [workerAId, workerBId, managerAId, managerBId, safetyId, adminId] },
+      },
+    });
+    await prisma.$disconnect();
+  });
+
+  describe("1. Validation Rules", () => {
+    const validFrom = new Date(Date.now() + 60000);
+    const validTo = new Date(Date.now() + 4 * 3600000);
+
+    it("blocks Working at Height without Full body harness", () => {
+      const formData = permitFormDataSchema.parse({
+        contractorName: "Anand",
+        workingAtHeight: { hazards: ["Falling of object"], controls: ["Secured ladder"] },
+        contractorDeclaration: { accepted: true, name: "W", signature: "W" },
+      });
+      const res = validatePermitForSubmission({
+        areaOfWork: "Assembly Line 1",
+        validFrom,
+        validTo,
+        workTypes: ["WORKING_AT_HEIGHT"],
+        formData,
+        persons: [{ name: "A", age: 25, signature: "A" }],
+      });
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes("Full body harness"))).toBe(true);
+    });
+
+    it("blocks Hot Work without Fire extinguisher", () => {
+      const formData = permitFormDataSchema.parse({
+        contractorName: "Anand",
+        hotWork: { controls: ["Barricading"] },
+        contractorDeclaration: { accepted: true, name: "W", signature: "W" },
+      });
+      const res = validatePermitForSubmission({
+        areaOfWork: "Paint Shop",
+        validFrom,
+        validTo,
+        workTypes: ["HOT_WORK"],
+        formData,
+        persons: [{ name: "A", age: 25, signature: "A" }],
+      });
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes("Fire extinguisher"))).toBe(true);
+    });
+
+    it("blocks Excavation Work without approx depth", () => {
+      const formData = permitFormDataSchema.parse({
+        contractorName: "Anand",
+        excavationWork: { approxDepthMeters: "", hazards: [], controls: [] },
+        contractorDeclaration: { accepted: true, name: "W", signature: "W" },
+      });
+      const res = validatePermitForSubmission({
+        areaOfWork: "ETP / STP Plant",
+        validFrom,
+        validTo,
+        workTypes: ["EXCAVATION_WORK"],
+        formData,
+        persons: [{ name: "A", age: 25, signature: "A" }],
+      });
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes("approximate depth"))).toBe(true);
+    });
+
+    it("blocks validity longer than 8 hours", () => {
+      const formData = permitFormDataSchema.parse({
+        contractorName: "Anand",
+        hotWork: { controls: ["Fire extinguisher"] },
+        contractorDeclaration: { accepted: true, name: "W", signature: "W" },
+      });
+      const res = validatePermitForSubmission({
+        areaOfWork: "Press Shop",
+        validFrom,
+        validTo: new Date(validFrom.getTime() + 10 * 3600000),
+        workTypes: ["HOT_WORK"],
+        formData,
+        persons: [{ name: "A", age: 25, signature: "A" }],
+      });
+      expect(res.valid).toBe(false);
+      expect(res.errors.some((e) => e.includes("8 hours"))).toBe(true);
+    });
+  });
+
+  describe("2. Access Control (RBAC & Object-Level IDOR Protection)", () => {
+    it("enforces canAccessPermit strictly by role and assignment", () => {
+      const pA = { createdById: workerAId, assignedManagerId: managerAId };
+      expect(canAccessPermit({ id: workerAId, role: "WORKER" }, pA)).toBe(true);
+      expect(canAccessPermit({ id: workerBId, role: "WORKER" }, pA)).toBe(false);
+      expect(canAccessPermit({ id: managerAId, role: "MANAGER" }, pA)).toBe(true);
+      expect(canAccessPermit({ id: managerBId, role: "MANAGER" }, pA)).toBe(false);
+      expect(canAccessPermit({ id: safetyId, role: "SAFETY" }, pA)).toBe(true);
+      expect(canAccessPermit({ id: adminId, role: "ADMIN" }, pA)).toBe(true);
+    });
+
+    it("denies Worker B from viewing or editing Worker A's permit (403)", async () => {
+      const getRes = await getPermitRoute(
+        makeAuthReq(`http://localhost/api/permits/${permitAId}`, cookieWorkerB),
+        { params: Promise.resolve({ id: permitAId }) }
+      );
+      expect(getRes.status).toBe(403);
+
+      const patchRes = await patchPermitRoute(
+        makeAuthReq(`http://localhost/api/permits/${permitAId}`, cookieWorkerB, {
+          method: "PATCH",
+          body: {},
+        }),
+        { params: Promise.resolve({ id: permitAId }) }
+      );
+      expect(patchRes.status).toBe(403);
+    });
+
+    it("denies Manager A from opening or acting on Manager B's permit (403)", async () => {
+      const getRes = await getPermitRoute(
+        makeAuthReq(`http://localhost/api/permits/${permitBId}`, cookieManagerA),
+        { params: Promise.resolve({ id: permitBId }) }
+      );
+      expect(getRes.status).toBe(403);
+
+      const actRes = await decisionRoute(
+        makeAuthReq(`http://localhost/api/permits/${permitBId}/decision`, cookieManagerA, {
+          method: "POST",
+          body: { action: "APPROVE", password: testPassword },
+        }),
+        { params: Promise.resolve({ id: permitBId }) }
+      );
+      expect(actRes.status).toBe(403);
+    });
+
+    it("Manager A list API only returns Manager A's assigned permits", async () => {
+      const res = await listPermitsRoute(
+        makeAuthReq("http://localhost/api/permits", cookieManagerA)
+      );
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      const ids = data.permits.map((p: { id: string }) => p.id);
+      expect(ids).toContain(permitAId);
+      expect(ids).not.toContain(permitBId);
+    });
+
+    it("denies Worker from accessing Admin APIs (403) and unauthenticated requests (401)", async () => {
+      const workerRes = await adminUsersRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieWorkerA)
+      );
+      expect(workerRes.status).toBe(403);
+
+      const unauthRes = await adminUsersRoute(new Request("http://localhost/api/admin/users"));
+      expect(unauthRes.status).toBe(401);
+
+      // Worker cannot create permit assigned to Manager B when assigned to Manager A
+      const wrongMgrRes = await createPermitRoute(
+        makeAuthReq("http://localhost/api/permits", cookieWorkerA, {
+          method: "POST",
+          body: {
+            assignedManagerId: managerBId,
+            areaOfWork: "Assembly Line 1",
+            validFrom: new Date(Date.now() + 60000).toISOString(),
+            validTo: new Date(Date.now() + 3600000).toISOString(),
+            workTypes: ["HOT_WORK"],
+            formData: { contractorName: "Anand" },
+            persons: [],
+            action: "DRAFT",
+          },
+        })
+      );
+      expect(wrongMgrRes.status).toBe(403);
+    });
+  });
+
+  describe("3. Status Machine Transitions, Safety Guard & PDF", () => {
+    it("blocks Safety from approving before Manager approves", async () => {
+      const sub = await submitPermitWorkflow({
+        permitId: permitAId,
+        actorId: workerAId,
+        ip: "127.0.0.1",
+      });
+      expect(sub.ok).toBe(true);
+      if (sub.ok) {
+        permitANo = sub.permit.permitNo;
+        expect(permitANo).toMatch(/^SWP-\d{4}-\d{6}$/);
+        expect(sub.permit.status).toBe("PENDING_MANAGER");
+      }
+
+      const safetyEarlyRes = await decisionRoute(
+        makeAuthReq(`http://localhost/api/permits/${permitAId}/decision`, cookieSafety, {
+          method: "POST",
+          body: { action: "APPROVE", password: testPassword },
+        }),
+        { params: Promise.resolve({ id: permitAId }) }
+      );
+      expect(safetyEarlyRes.status).toBe(403);
+    });
+
+    it("supports SEND_BACK -> Resubmit -> Manager Approve (digital signature) -> Safety Approve -> PDF -> Closeout", async () => {
+      // Manager sends back (requires comment)
+      const missingComment = await processPermitDecision({
+        permitId: permitAId,
+        actorId: managerAId,
+        actorRole: "MANAGER",
+        actorName: "Test Manager A",
+        action: "SEND_BACK",
+        comment: "",
+        ip: "127.0.0.1",
+      });
+      expect(missingComment.ok).toBe(false);
+
+      const sentBack = await processPermitDecision({
+        permitId: permitAId,
+        actorId: managerAId,
+        actorRole: "MANAGER",
+        actorName: "Test Manager A",
+        action: "SEND_BACK",
+        comment: "Please confirm fire watcher.",
+        ip: "127.0.0.1",
+      });
+      expect(sentBack.ok).toBe(true);
+      if (sentBack.ok) expect(sentBack.permit.status).toBe("SENT_BACK");
+
+      // Worker resubmits (version increments to 2)
+      const resub = await submitPermitWorkflow({
+        permitId: permitAId,
+        actorId: workerAId,
+        ip: "127.0.0.1",
+      });
+      expect(resub.ok).toBe(true);
+      if (resub.ok) {
+        expect(resub.permit.status).toBe("PENDING_MANAGER");
+        expect(resub.permit.version).toBe(2);
+      }
+
+      // Manager approval fails with wrong password
+      const wrongSig = await processPermitDecision({
+        permitId: permitAId,
+        actorId: managerAId,
+        actorRole: "MANAGER",
+        actorName: "Test Manager A",
+        action: "APPROVE",
+        password: "WrongPassword!",
+        ip: "127.0.0.1",
+      });
+      expect(wrongSig.ok).toBe(false);
+
+      // Manager approves with correct password
+      const mgrApprove = await processPermitDecision({
+        permitId: permitAId,
+        actorId: managerAId,
+        actorRole: "MANAGER",
+        actorName: "Test Manager A",
+        action: "APPROVE",
+        password: testPassword,
+        ip: "127.0.0.1",
+      });
+      expect(mgrApprove.ok).toBe(true);
+      if (mgrApprove.ok) expect(mgrApprove.permit.status).toBe("PENDING_SAFETY");
+
+      // Safety approves with correct password -> APPROVED
+      const safetyApprove = await processPermitDecision({
+        permitId: permitAId,
+        actorId: safetyId,
+        actorRole: "SAFETY",
+        actorName: "Test Safety ESH",
+        action: "APPROVE",
+        password: testPassword,
+        extraSafetyNotes: "Verified CO2 extinguisher nearby",
+        ip: "127.0.0.1",
+      });
+      expect(safetyApprove.ok).toBe(true);
+      if (safetyApprove.ok) expect(safetyApprove.permit.status).toBe("APPROVED");
+
+      // Public verify exposes only minimal info
+      const verifyRes = await publicVerifyRoute(new Request("http://localhost/api/verify"), {
+        params: Promise.resolve({ permitNo: permitANo }),
+      });
+      expect(verifyRes.status).toBe(200);
+      const verifyJson = await verifyRes.json();
+      expect(verifyJson.permit.permitNo).toBe(permitANo);
+      expect(verifyJson.permit.status).toBe("APPROVED");
+      expect(verifyJson.permit.formData).toBeUndefined();
+      expect(verifyJson.permit.persons).toBeUndefined();
+
+      // Closeout -> CLOSED
+      const closed = await closeoutPermitWorkflow({
+        permitId: permitAId,
+        actorId: workerAId,
+        actorRole: "WORKER",
+        engineerName: "Maintenance Eng 1",
+        signature: "Maintenance Eng 1",
+        ip: "127.0.0.1",
+      });
+      expect(closed.ok).toBe(true);
+      if (closed.ok) expect(closed.permit.status).toBe("CLOSED");
+
+      // PDF generation returns valid %PDF bytes
+      const fullPermit = await prisma.permit.findUnique({
+        where: { id: permitAId },
+        include: {
+          createdBy: { select: { name: true, email: true } },
+          assignedManager: { select: { name: true, email: true } },
+          persons: true,
+          approvals: { include: { user: { select: { name: true, role: true } } } },
+        },
+      });
+      expect(fullPermit).not.toBeNull();
+      const pdfBytes = await generatePermitPdf({
+        permitNo: fullPermit!.permitNo,
+        status: fullPermit!.status,
+        areaOfWork: fullPermit!.areaOfWork,
+        validFrom: fullPermit!.validFrom,
+        validTo: fullPermit!.validTo,
+        submittedAt: fullPermit!.submittedAt,
+        managerApprovedAt: fullPermit!.managerApprovedAt,
+        safetyApprovedAt: fullPermit!.safetyApprovedAt,
+        hrApprovedAt: fullPermit!.hrApprovedAt,
+        closedAt: fullPermit!.closedAt,
+        workTypes: JSON.parse(fullPermit!.workTypes),
+        formData: permitFormDataSchema.parse(JSON.parse(fullPermit!.formData)),
+        createdBy: fullPermit!.createdBy,
+        assignedManager: fullPermit!.assignedManager,
+        persons: fullPermit!.persons,
+        approvals: fullPermit!.approvals,
+      });
+      expect(pdfBytes.subarray(0, 4).toString()).toBe("%PDF");
+    });
+
+    it("locks account after 5 failed login attempts and backups exclude passwordHash", async () => {
+      for (let i = 0; i < 5; i++) {
+        const res = await loginRoute(
+          new Request("http://localhost/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-forwarded-for": `10.0.0.${i}` },
+            body: JSON.stringify({
+              email: "test-worker-b@anand.local",
+              password: "WrongPassword99",
+            }),
+          })
+        );
+        expect([401, 423]).toContain(res.status);
+      }
+
+      const lockedRes = await loginRoute(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.99" },
+          body: JSON.stringify({
+            email: "test-worker-b@anand.local",
+            password: testPassword,
+          }),
+        })
+      );
+      expect(lockedRes.status).toBe(423);
+
+      const backup = await buildFullBackupPayload();
+      expect(backup.users.length).toBeGreaterThan(0);
+      expect((backup.users[0] as Record<string, unknown>).passwordHash).toBeUndefined();
+
+      // Also verify session lookup works for active admin token
+      const sessionUser = await getSessionUserFromJwt(cookieAdmin);
+      expect(sessionUser?.role).toBe("ADMIN");
+
+      // Run maintenance tick safely
+      const tick = await runMaintenanceTick();
+      expect(typeof tick.expiredCount).toBe("number");
+    });
+  });
+});

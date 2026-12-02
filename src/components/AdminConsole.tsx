@@ -1,0 +1,815 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { StatusBadge } from "./StatusBadge";
+import { formatIST } from "@/lib/timezone";
+import {
+  Users,
+  MapPin,
+  BarChart3,
+  FileSpreadsheet,
+  DatabaseBackup,
+  Mail,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  Download,
+} from "lucide-react";
+
+interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "WORKER" | "MANAGER" | "SAFETY" | "ADMIN";
+  isActive: boolean;
+  mobile: string | null;
+  employeeId: string | null;
+  managerId: string | null;
+  mustChangePassword: boolean;
+  manager?: { id: string; name: string } | null;
+}
+
+interface AdminArea {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+interface AdminPermitSummary {
+  id: string;
+  permitNo: string;
+  status: string;
+  areaOfWork: string;
+  createdBy: { name: string };
+  assignedManager: { id: string; name: string };
+  validFrom: string;
+  validTo: string;
+}
+
+interface AuditLogRow {
+  id: string;
+  createdAt: string;
+  action: string;
+  ip: string | null;
+  details: string;
+  user: { name: string; email: string } | null;
+  permit: { id: string; permitNo: string } | null;
+}
+
+interface OutboxRow {
+  id: string;
+  to: string;
+  subject: string;
+  textBody: string;
+  status: string;
+  attachmentNames: string | null;
+  createdAt: string;
+}
+
+interface ReportsData {
+  totalPermits: number;
+  avgManagerApprovalMinutes: number;
+  avgFinalApprovalMinutes: number;
+  perDay: Array<{ date: string; count: number }>;
+  perManager: Array<{ managerName: string; count: number }>;
+  perWorkType: Array<{ workType: string; count: number }>;
+  perStatus: Array<{ status: string; count: number }>;
+}
+
+export function AdminConsole({
+  initialUsers,
+  initialAreas,
+  initialPermits,
+}: {
+  initialUsers: AdminUser[];
+  initialAreas: AdminArea[];
+  initialPermits: AdminPermitSummary[];
+}) {
+  const [tab, setTab] = useState<
+    "USERS" | "AREAS" | "PERMITS" | "REPORTS" | "AUDIT" | "BACKUP"
+  >("USERS");
+  const [users, setUsers] = useState<AdminUser[]>(initialUsers);
+  const [areas, setAreas] = useState<AdminArea[]>(initialAreas);
+  const [permits, setPermits] = useState<AdminPermitSummary[]>(initialPermits);
+  const [reports, setReports] = useState<ReportsData | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+  const [auditFilter, setAuditFilter] = useState("");
+  const [outbox, setOutbox] = useState<OutboxRow[]>([]);
+
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+
+  // Create User form
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("TempPass@123");
+  const [newRole, setNewRole] = useState<"WORKER" | "MANAGER" | "SAFETY" | "ADMIN">("WORKER");
+  const [newMobile, setNewMobile] = useState("");
+  const [newEmployeeId, setNewEmployeeId] = useState("");
+  const [newManagerId, setNewManagerId] = useState("");
+
+  // Area form
+  const [areaName, setAreaName] = useState("");
+
+  // Reassign state
+  const [reassignTargetId, setReassignTargetId] = useState("");
+  const [reassignManagerId, setReassignManagerId] = useState("");
+  const [reassignReason, setReassignReason] = useState("");
+
+  const managers = users.filter((u) => u.role === "MANAGER" && u.isActive);
+
+  const reloadUsers = async () => {
+    const res = await fetch("/api/admin/users");
+    if (res.ok) {
+      const data = await res.json();
+      setUsers(data.users);
+    }
+  };
+
+  const loadReports = async () => {
+    const res = await fetch("/api/admin/reports");
+    if (res.ok) setReports(await res.json());
+  };
+
+  const loadAuditLogs = async (actionQ = auditFilter) => {
+    const res = await fetch(
+      `/api/admin/audit-logs${actionQ ? `?action=${encodeURIComponent(actionQ)}` : ""}`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      setAuditLogs(data.logs);
+    }
+  };
+
+  const loadOutbox = async () => {
+    const res = await fetch("/api/admin/outbox");
+    if (res.ok) {
+      const data = await res.json();
+      setOutbox(data.emails);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === "REPORTS") loadReports();
+    if (tab === "AUDIT") loadAuditLogs();
+    if (tab === "BACKUP") loadOutbox();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMsg("");
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newName,
+        email: newEmail,
+        password: newPassword,
+        role: newRole,
+        mobile: newMobile,
+        employeeId: newEmployeeId,
+        managerId: newRole === "WORKER" ? newManagerId || null : null,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Could not create user.");
+      return;
+    }
+    setNewName("");
+    setNewEmail("");
+    setNewMobile("");
+    setNewEmployeeId("");
+    setMsg(`Created user ${data.user.email} (must change password on first login).`);
+    await reloadUsers();
+  };
+
+  const handleUpdateUser = async (id: string, patch: Record<string, unknown>) => {
+    setError("");
+    setMsg("");
+    const res = await fetch(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Update failed.");
+      return;
+    }
+    setMsg("User updated.");
+    await reloadUsers();
+  };
+
+  const handleCreateArea = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const res = await fetch("/api/admin/areas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: areaName }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Failed to add area.");
+      return;
+    }
+    setAreaName("");
+    setAreas((prev) => [...prev, data.area]);
+  };
+
+  const handleToggleArea = async (id: string, isActive: boolean) => {
+    const res = await fetch("/api/admin/areas", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, isActive }),
+    });
+    if (res.ok) {
+      setAreas((prev) => prev.map((a) => (a.id === id ? { ...a, isActive } : a)));
+    }
+  };
+
+  const handleReassign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMsg("");
+    const res = await fetch(`/api/permits/${reassignTargetId}/reassign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        newManagerId: reassignManagerId,
+        reason: reassignReason,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || "Reassignment failed.");
+      return;
+    }
+    setReassignTargetId("");
+    setReassignReason("");
+    setMsg("Permit reassigned and managers notified.");
+    const listRes = await fetch("/api/permits");
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      setPermits(listData.permits);
+    }
+  };
+
+  const handleEmailBackupNow = async () => {
+    setError("");
+    setMsg("");
+    const res = await fetch("/api/admin/backup", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setError(data.reason || data.error || "Backup email failed.");
+      return;
+    }
+    setMsg(`Backup emailed to ADMIN_BACKUP_EMAIL (${data.permits} permits).`);
+    await loadOutbox();
+  };
+
+  const handleRunExpiryTick = async () => {
+    setError("");
+    setMsg("");
+    const res = await fetch("/api/cron/tick", { method: "POST" });
+    const data = await res.json();
+    if (res.ok) {
+      setMsg(
+        `Scheduler tick ran: ${data.results.expiredCount} expired, ${data.results.expiryRemindersSent} expiry reminders, ${data.results.manager4hRemindersSent} 4h reminders.`
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Admin Control Center</h1>
+            <p className="text-sm text-slate-600">
+              Manage users, 10-manager roster, areas, reassignments, reports, audit logs, and backups.
+            </p>
+          </div>
+          <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
+            Active Managers: {managers.length} / 10
+          </span>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {[
+            { key: "USERS", label: "Users & Managers", icon: Users },
+            { key: "AREAS", label: "Areas", icon: MapPin },
+            { key: "PERMITS", label: "Permits & Reassign", icon: RefreshCw },
+            { key: "REPORTS", label: "Reports", icon: BarChart3 },
+            { key: "AUDIT", label: "Audit Log", icon: FileSpreadsheet },
+            { key: "BACKUP", label: "Backup & Outbox", icon: DatabaseBackup },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key as typeof tab)}
+                className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-bold ${
+                  tab === item.key
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+      {msg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{msg}</span>
+        </div>
+      )}
+
+      {tab === "USERS" && (
+        <div className="space-y-5">
+          <form
+            onSubmit={handleCreateUser}
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+          >
+            <h2 className="text-base font-bold text-slate-900">Create New User Account</h2>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <input
+                type="text"
+                required
+                placeholder="Full Name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+              <input
+                type="email"
+                required
+                placeholder="Email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Initial Password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as typeof newRole)}
+                className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="WORKER">WORKER</option>
+                <option value="MANAGER">MANAGER (max 10)</option>
+                <option value="SAFETY">SAFETY (ESH)</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Mobile"
+                value={newMobile}
+                onChange={(e) => setNewMobile(e.target.value)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="Employee ID"
+                value={newEmployeeId}
+                onChange={(e) => setNewEmployeeId(e.target.value)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+              {newRole === "WORKER" && (
+                <select
+                  value={newManagerId}
+                  onChange={(e) => setNewManagerId(e.target.value)}
+                  className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm sm:col-span-2"
+                >
+                  <option value="">-- Assign Default Manager --</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="mt-3 min-h-[42px] rounded-lg bg-slate-900 px-5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              Create User
+            </button>
+          </form>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-100 text-slate-700">
+                <tr>
+                  <th className="px-3 py-2.5">Name / Email</th>
+                  <th className="px-3 py-2.5">Role</th>
+                  <th className="px-3 py-2.5">Assigned Manager</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-3 py-2.5">
+                      <div className="font-bold text-slate-900">{u.name}</div>
+                      <div className="text-slate-500">{u.email}</div>
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold">{u.role}</td>
+                    <td className="px-3 py-2.5">
+                      {u.role === "WORKER" ? (
+                        <select
+                          value={u.managerId || ""}
+                          onChange={(e) =>
+                            handleUpdateUser(u.id, {
+                              managerId: e.target.value || null,
+                            })
+                          }
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="">Unassigned</option>
+                          {managers.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          u.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {u.isActive ? "Active" : "Deactivated"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateUser(u.id, { isActive: !u.isActive })}
+                        className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-100"
+                      >
+                        {u.isActive ? "Deactivate" : "Activate"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateUser(u.id, { resetPassword: "TempReset@123" })
+                        }
+                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        Reset Password
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "AREAS" && (
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <form onSubmit={handleCreateArea} className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              required
+              placeholder="New Plant Area Name"
+              value={areaName}
+              onChange={(e) => setAreaName(e.target.value)}
+              className="min-h-[42px] flex-1 rounded-lg border border-slate-300 px-3 text-sm"
+            />
+            <button
+              type="submit"
+              className="min-h-[42px] rounded-lg bg-slate-900 px-4 text-xs font-bold text-white"
+            >
+              Add Area
+            </button>
+          </form>
+
+          <div className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+            {areas.map((a) => (
+              <div key={a.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
+                <span className={a.isActive ? "font-semibold" : "text-slate-400 line-through"}>
+                  {a.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleArea(a.id, !a.isActive)}
+                  className="rounded border border-slate-300 px-3 py-1 text-xs font-semibold hover:bg-slate-100"
+                >
+                  {a.isActive ? "Disable" : "Enable"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "PERMITS" && (
+        <div className="space-y-4">
+          {reassignTargetId && (
+            <form
+              onSubmit={handleReassign}
+              className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4"
+            >
+              <div className="text-sm font-bold text-indigo-950">Reassign Permit Manager</div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <select
+                  required
+                  value={reassignManagerId}
+                  onChange={(e) => setReassignManagerId(e.target.value)}
+                  className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  <option value="">Select New Manager</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  required
+                  placeholder="Mandatory reason (e.g. Manager on leave)"
+                  value={reassignReason}
+                  onChange={(e) => setReassignReason(e.target.value)}
+                  className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm sm:col-span-2"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Confirm Reassign
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReassignTargetId("")}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="space-y-2.5">
+            {permits.map((p) => (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-slate-900">{p.permitNo}</span>
+                    <StatusBadge status={p.status} />
+                  </div>
+                  <div className="mt-1 text-xs text-slate-600">
+                    {p.areaOfWork} • Worker: {p.createdBy.name} • Manager: {p.assignedManager.name}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  {p.status === "PENDING_MANAGER" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReassignTargetId(p.id);
+                        setReassignManagerId("");
+                      }}
+                      className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900"
+                    >
+                      Reassign Manager
+                    </button>
+                  )}
+                  <Link
+                    href={`/permits/${p.id}`}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    Open
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "REPORTS" && reports && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-xs font-bold uppercase text-slate-500">Total Permits</div>
+              <div className="mt-1 text-3xl font-bold text-slate-900">{reports.totalPermits}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                Avg Manager Approval Time
+              </div>
+              <div className="mt-1 text-3xl font-bold text-slate-900">
+                {reports.avgManagerApprovalMinutes} min
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                Avg Final Approval Time
+              </div>
+              <div className="mt-1 text-3xl font-bold text-slate-900">
+                {reports.avgFinalApprovalMinutes} min
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-900">Permits Per Day</h3>
+              <ul className="mt-2 space-y-1 text-xs">
+                {reports.perDay.map((d) => (
+                  <li key={d.date} className="flex justify-between border-b border-slate-100 py-1">
+                    <span>{d.date}</span>
+                    <strong>{d.count}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-900">Permits Per Manager</h3>
+              <ul className="mt-2 space-y-1 text-xs">
+                {reports.perManager.map((m) => (
+                  <li
+                    key={m.managerName}
+                    className="flex justify-between border-b border-slate-100 py-1"
+                  >
+                    <span>{m.managerName}</span>
+                    <strong>{m.count}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-900">Permits Per Work Type</h3>
+              <ul className="mt-2 space-y-1 text-xs">
+                {reports.perWorkType.map((w) => (
+                  <li
+                    key={w.workType}
+                    className="flex justify-between border-b border-slate-100 py-1"
+                  >
+                    <span>{w.workType}</span>
+                    <strong>{w.count}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "AUDIT" && (
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Filter by action (e.g. APPROVED)"
+                value={auditFilter}
+                onChange={(e) => setAuditFilter(e.target.value)}
+                className="min-h-[40px] rounded-lg border border-slate-300 px-3 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => loadAuditLogs(auditFilter)}
+                className="rounded-lg bg-slate-900 px-4 text-xs font-bold text-white"
+              >
+                Filter
+              </button>
+            </div>
+            <a
+              href={`/api/admin/audit-logs?format=csv${
+                auditFilter ? `&action=${encodeURIComponent(auditFilter)}` : ""
+              }`}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <Download className="h-4 w-4" /> Export CSV
+            </a>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-100 text-slate-700">
+                <tr>
+                  <th className="px-3 py-2">Time (IST)</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Actor</th>
+                  <th className="px-3 py-2">Permit</th>
+                  <th className="px-3 py-2">IP</th>
+                  <th className="px-3 py-2">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {auditLogs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatIST(l.createdAt)}</td>
+                    <td className="px-3 py-2 font-bold text-slate-900">{l.action}</td>
+                    <td className="px-3 py-2">{l.user?.name ?? "System"}</td>
+                    <td className="px-3 py-2 font-mono">{l.permit?.permitNo ?? "-"}</td>
+                    <td className="px-3 py-2">{l.ip ?? "-"}</td>
+                    <td className="px-3 py-2 max-w-xs truncate">{l.details}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "BACKUP" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <a
+              href="/api/admin/backup"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-slate-900 px-5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              <Download className="h-4 w-4" /> Download full backup now (JSON)
+            </a>
+            <button
+              type="button"
+              onClick={handleEmailBackupNow}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-blue-300 bg-blue-50 px-5 text-xs font-bold text-blue-900 hover:bg-blue-100"
+            >
+              <Mail className="h-4 w-4" /> Send Daily Backup Email Now
+            </button>
+            <button
+              type="button"
+              onClick={handleRunExpiryTick}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+            >
+              <RefreshCw className="h-4 w-4" /> Run Expiry & Reminder Check Now
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <h3 className="mb-3 text-sm font-bold text-slate-900">
+              Email Outbox Log (Dev / Sent Emails)
+            </h3>
+            <div className="space-y-2.5">
+              {outbox.length === 0 ? (
+                <p className="text-xs text-slate-500">No emails logged yet.</p>
+              ) : (
+                outbox.map((em) => (
+                  <div key={em.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-bold text-slate-900">{em.subject}</span>
+                      <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold">
+                        {em.status} • {formatIST(em.createdAt)}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-slate-600">To: {em.to}</div>
+                    {em.attachmentNames && (
+                      <div className="mt-0.5 text-blue-700">
+                        Attachments: {em.attachmentNames}
+                      </div>
+                    )}
+                    <pre className="mt-2 whitespace-pre-wrap rounded bg-white p-2 text-[11px] text-slate-700 border border-slate-200">
+                      {em.textBody}
+                    </pre>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

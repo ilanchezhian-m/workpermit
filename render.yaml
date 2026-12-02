@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: digital-safe-work-permit
+    runtime: node
+    plan: starter
+    buildCommand: npm install && cp prisma/schema.postgres.prisma prisma/schema.prisma && npx prisma generate && npm run build
+    startCommand: npx prisma db push && npm run db:seed && npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: swp-postgres
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: ENABLE_OTP_2FA
+        value: "false"
+      - key: ENABLE_HR_APPROVAL
+        value: "false"
+      - key: MAX_VALIDITY_HOURS
+        value: "8"
+      - key: MANAGER_REMINDER_HOURS
+        value: "4"
+      - key: MANAGER_ESCALATION_HOURS
+        value: "8"
+
+databases:
+  - name: swp-postgres
+    plan: starter

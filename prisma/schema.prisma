@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  name               String
+  email              String    @unique
+  passwordHash       String
+  role               String    // WORKER | MANAGER | SAFETY | ADMIN
+  isActive           Boolean   @default(true)
+  mobile             String?
+  employeeId         String?
+  managerId          String?
+  manager            User?     @relation("WorkerManager", fields: [managerId], references: [id])
+  workers            User[]    @relation("WorkerManager")
+  mustChangePassword Boolean   @default(true)
+  failedLogins       Int       @default(0)
+  lockedUntil        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  sessions           UserSession[]
+  otpTokens          OtpToken[]
+  createdPermits     Permit[]       @relation("PermitCreator")
+  assignedPermits    Permit[]       @relation("PermitManager")
+  approvals          Approval[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  requestedExtensions Extension[]   @relation("ExtensionRequester")
+
+  @@index([role])
+  @@index([managerId])
+}
+
+model UserSession {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  lastActiveAt DateTime  @default(now())
+  revokedAt    DateTime?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model OtpToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String    // LOGIN_2FA | PASSWORD_RESET | SIGNATURE_OTP
+  codeHash  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, purpose])
+}
+
+model Area {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model PermitSequence {
+  year    Int @id
+  lastSeq Int @default(0)
+}
+
+model Permit {
+  id                     String    @id @default(cuid())
+  permitNo               String    @unique
+  status                 String    @default("DRAFT")
+  // DRAFT | PENDING_MANAGER | PENDING_SAFETY | PENDING_HR | APPROVED | CLOSED | SENT_BACK | REJECTED | EXPIRED | EXTENSION_PENDING
+  createdById            String
+  createdBy              User      @relation("PermitCreator", fields: [createdById], references: [id])
+  assignedManagerId      String
+  assignedManager        User      @relation("PermitManager", fields: [assignedManagerId], references: [id])
+  areaOfWork             String
+  validFrom              DateTime
+  validTo                DateTime
+  workTypes              String    // JSON array of WorkType keys
+  formData               String    // JSON object matching paper Safe Work Permit sections
+  version                Int       @default(1)
+  submittedAt            DateTime?
+  managerApprovedAt      DateTime?
+  safetyApprovedAt       DateTime?
+  hrApprovedAt           DateTime?
+  closedAt               DateTime?
+  expiredAt              DateTime?
+  expiryReminderSentAt   DateTime?
+  managerReminder4hSentAt DateTime?
+  managerReminder8hSentAt DateTime?
+  lastActionComment      String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  persons       PermitPerson[]
+  approvals     Approval[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  versions      PermitVersion[]
+  extensions    Extension[]
+
+  @@index([createdById])
+  @@index([assignedManagerId])
+  @@index([status])
+  @@index([validTo])
+}
+
+model PermitPerson {
+  id        String   @id @default(cuid())
+  permitId  String
+  permit    Permit   @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  name      String
+  age       Int
+  signature String
+  createdAt DateTime @default(now())
+
+  @@index([permitId])
+}
+
+model Approval {
+  id        String   @id @default(cuid())
+  permitId  String
+  permit    Permit   @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  stage     String   // MANAGER | SAFETY | HR | EXTENSION_MANAGER | EXTENSION_SAFETY | CLOSEOUT
+  action    String   // APPROVE | REJECT | SEND_BACK | REASSIGN | CLOSE
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  comment   String?
+  signedAt  DateTime @default(now())
+  ip        String?
+
+  @@index([permitId])
+  @@index([userId])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permitId  String?
+  permit    Permit?   @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  type      String
+  message   String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  permitId  String?
+  permit    Permit?  @relation(fields: [permitId], references: [id], onDelete: SetNull)
+  details   String   // JSON string
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([permitId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model PermitVersion {
+  id        String   @id @default(cuid())
+  permitId  String
+  permit    Permit   @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  version   Int
+  snapshot  String   // JSON string
+  createdAt DateTime @default(now())
+
+  @@index([permitId])
+}
+
+model Extension {
+  id                   String    @id @default(cuid())
+  permitId             String
+  permit               Permit    @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  previousValidTo      DateTime
+  newValidTo           DateTime
+  reason               String
+  eshInformedConfirmed Boolean   @default(false)
+  mandoSupervisorName  String?
+  supervisorMobile     String?
+  status               String    @default("PENDING_MANAGER") // PENDING_MANAGER | PENDING_SAFETY | APPROVED | REJECTED
+  requestedById        String
+  requestedBy          User      @relation("ExtensionRequester", fields: [requestedById], references: [id])
+  managerApprovedAt    DateTime?
+  safetyApprovedAt     DateTime?
+  createdAt            DateTime  @default(now())
+
+  @@index([permitId])
+}
+
+model OutboxEmail {
+  id              String   @id @default(cuid())
+  to              String
+  subject         String
+  textBody        String
+  htmlBody        String
+  status          String   // SENT | DEV_OUTBOX | FAILED
+  error           String?
+  hasAttachment   Boolean  @default(false)
+  attachmentNames String?
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+}
