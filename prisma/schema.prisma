@@ -1,9 +1,12 @@
+// PostgreSQL variant of prisma/schema.prisma for cloud / PostgreSQL production deployments.
+// To use PostgreSQL: copy this file over prisma/schema.prisma and set DATABASE_URL="postgresql://..."
+
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -12,7 +15,7 @@ model User {
   name               String
   email              String    @unique
   passwordHash       String
-  role               String    // WORKER | MANAGER | SAFETY | ADMIN
+  role               String
   isActive           Boolean   @default(true)
   mobile             String?
   employeeId         String?
@@ -25,14 +28,14 @@ model User {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  sessions           UserSession[]
-  otpTokens          OtpToken[]
-  createdPermits     Permit[]       @relation("PermitCreator")
-  assignedPermits    Permit[]       @relation("PermitManager")
-  approvals          Approval[]
-  notifications      Notification[]
-  auditLogs          AuditLog[]
-  requestedExtensions Extension[]   @relation("ExtensionRequester")
+  sessions            UserSession[]
+  otpTokens           OtpToken[]
+  createdPermits      Permit[]       @relation("PermitCreator")
+  assignedPermits     Permit[]       @relation("PermitManager")
+  approvals           Approval[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  requestedExtensions Extension[]    @relation("ExtensionRequester")
 
   @@index([role])
   @@index([managerId])
@@ -57,7 +60,7 @@ model OtpToken {
   id        String    @id @default(cuid())
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  purpose   String    // LOGIN_2FA | PASSWORD_RESET | SIGNATURE_OTP
+  purpose   String
   codeHash  String
   expiresAt DateTime
   usedAt    DateTime?
@@ -82,7 +85,6 @@ model Permit {
   id                     String    @id @default(cuid())
   permitNo               String    @unique
   status                 String    @default("DRAFT")
-  // DRAFT | PENDING_MANAGER | PENDING_SAFETY | PENDING_HR | APPROVED | CLOSED | SENT_BACK | REJECTED | EXPIRED | EXTENSION_PENDING
   createdById            String
   createdBy              User      @relation("PermitCreator", fields: [createdById], references: [id])
   assignedManagerId      String
@@ -90,8 +92,8 @@ model Permit {
   areaOfWork             String
   validFrom              DateTime
   validTo                DateTime
-  workTypes              String    // JSON array of WorkType keys
-  formData               String    // JSON object matching paper Safe Work Permit sections
+  workTypes              String
+  formData               String
   version                Int       @default(1)
   submittedAt            DateTime?
   managerApprovedAt      DateTime?
@@ -135,8 +137,8 @@ model Approval {
   id        String   @id @default(cuid())
   permitId  String
   permit    Permit   @relation(fields: [permitId], references: [id], onDelete: Cascade)
-  stage     String   // MANAGER | SAFETY | HR | EXTENSION_MANAGER | EXTENSION_SAFETY | CLOSEOUT
-  action    String   // APPROVE | REJECT | SEND_BACK | REASSIGN | CLOSE
+  stage     String
+  action    String
   userId    String
   user      User     @relation(fields: [userId], references: [id])
   comment   String?
@@ -168,7 +170,7 @@ model AuditLog {
   action    String
   permitId  String?
   permit    Permit?  @relation(fields: [permitId], references: [id], onDelete: SetNull)
-  details   String   // JSON string
+  details   String
   ip        String?
   createdAt DateTime @default(now())
 
@@ -182,7 +184,7 @@ model PermitVersion {
   permitId  String
   permit    Permit   @relation(fields: [permitId], references: [id], onDelete: Cascade)
   version   Int
-  snapshot  String   // JSON string
+  snapshot  String
   createdAt DateTime @default(now())
 
   @@index([permitId])
@@ -198,7 +200,7 @@ model Extension {
   eshInformedConfirmed Boolean   @default(false)
   mandoSupervisorName  String?
   supervisorMobile     String?
-  status               String    @default("PENDING_MANAGER") // PENDING_MANAGER | PENDING_SAFETY | APPROVED | REJECTED
+  status               String    @default("PENDING_MANAGER")
   requestedById        String
   requestedBy          User      @relation("ExtensionRequester", fields: [requestedById], references: [id])
   managerApprovedAt    DateTime?
@@ -214,7 +216,7 @@ model OutboxEmail {
   subject         String
   textBody        String
   htmlBody        String
-  status          String   // SENT | DEV_OUTBOX | FAILED
+  status          String
   error           String?
   hasAttachment   Boolean  @default(false)
   attachmentNames String?

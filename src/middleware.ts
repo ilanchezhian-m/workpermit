@@ -12,8 +12,14 @@ const PROTECTED_PREFIXES = [
 ];
 
 function getMiddlewareSecret(): Uint8Array {
-  const secret = process.env.AUTH_SECRET || "dev-only-fallback-secret-do-not-use-in-prod";
-  return new TextEncoder().encode(secret);
+  const secret = process.env.AUTH_SECRET;
+  if (secret && secret.length >= 16) {
+    return new TextEncoder().encode(secret);
+  }
+  const fallback = process.env.DATABASE_URL
+    ? `swp-${process.env.DATABASE_URL.slice(0, 48)}`
+    : "dev-only-fallback-secret-do-not-use-in-prod";
+  return new TextEncoder().encode(fallback);
 }
 
 export async function middleware(request: NextRequest) {
