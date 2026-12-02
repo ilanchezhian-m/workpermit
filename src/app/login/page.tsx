@@ -28,14 +28,21 @@ function LoginForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        setError(`Server error (${res.status}). Check Vercel logs or database connection.`);
+        return;
+      }
       if (!res.ok) {
-        setError(data.error || "Sign in failed.");
+        setError(String(data.error || `Sign in failed (${res.status}).`));
         return;
       }
       if (data.requiresOtp) {
         setOtpMode(true);
-        setChallengeToken(data.challengeToken);
+        setChallengeToken(String(data.challengeToken || ""));
         return;
       }
       const target =
@@ -43,7 +50,7 @@ function LoginForm() {
           ? "/change-password"
           : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
           ? nextPath
-          : data.redirectTo || "/";
+          : String(data.redirectTo || "/");
       router.push(target);
       router.refresh();
     } catch {

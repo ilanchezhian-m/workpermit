@@ -17,9 +17,10 @@ import { getClientIp, recordAuditLog } from "@/lib/audit";
 import { sendOtpEmail } from "@/lib/email";
 
 export async function POST(req: Request) {
-  if (!verifyCsrfOrigin(req)) {
-    return NextResponse.json({ error: "CSRF check failed." }, { status: 403 });
-  }
+  try {
+    if (!verifyCsrfOrigin(req)) {
+      return NextResponse.json({ error: "CSRF check failed." }, { status: 403 });
+    }
 
   const ip = getClientIp(req);
   const rl = checkRateLimit(`login:${ip}`, 25, 5 * 60 * 1000);
@@ -190,4 +191,12 @@ export async function POST(req: Request) {
       role: user.role,
     },
   });
+  } catch (err) {
+    console.error("[LOGIN_API_ERROR]", err);
+    const msg = err instanceof Error ? err.message : "Internal server error";
+    return NextResponse.json(
+      { error: `Authentication service error: ${msg}` },
+      { status: 500 }
+    );
+  }
 }
