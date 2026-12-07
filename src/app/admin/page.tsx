@@ -46,6 +46,7 @@ export default async function AdminPage() {
   return (
     <AppShell user={guard.user}>
       <AdminConsole
+        currentUserId={guard.user.id}
         initialUsers={users.map((u) => ({
           ...u,
           role: u.role as "WORKER" | "MANAGER" | "SAFETY" | "ADMIN",

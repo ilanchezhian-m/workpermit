@@ -8,10 +8,22 @@ async function main() {
 
   const demoPasswordHash = await bcrypt.hash("Password@123", 10);
 
-  // 1. Admin
+  // 1. Admin (auto-recover default admin if no active ADMIN exists in DB)
+  const activeAdminsCount = await prisma.user.count({
+    where: { role: "ADMIN", isActive: true },
+  });
+
   const admin = await prisma.user.upsert({
     where: { email: "admin@hlmando.local" },
-    update: {},
+    update:
+      activeAdminsCount === 0
+        ? {
+            isActive: true,
+            role: "ADMIN",
+            failedLogins: 0,
+            lockedUntil: null,
+          }
+        : {},
     create: {
       name: "Rajesh Sharma (Admin)",
       email: "admin@hlmando.local",

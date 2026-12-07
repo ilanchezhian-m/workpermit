@@ -82,10 +82,12 @@ interface ReportsData {
 }
 
 export function AdminConsole({
+  currentUserId,
   initialUsers,
   initialAreas,
   initialPermits,
 }: {
+  currentUserId: string;
   initialUsers: AdminUser[];
   initialAreas: AdminArea[];
   initialPermits: AdminPermitSummary[];
@@ -670,8 +672,10 @@ export function AdminConsole({
                           </button>
                           <button
                             type="button"
+                            disabled={u.id === currentUserId}
+                            title={u.id === currentUserId ? "Cannot deactivate your own account" : undefined}
                             onClick={() => handleUpdateUser(u.id, { isActive: !u.isActive })}
-                            className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-100"
+                            className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {u.isActive ? "Deactivate" : "Activate"}
                           </button>
@@ -686,8 +690,10 @@ export function AdminConsole({
                           </button>
                           <button
                             type="button"
+                            disabled={u.id === currentUserId}
+                            title={u.id === currentUserId ? "Cannot delete your own account" : undefined}
                             onClick={() => openDeleteModal(u)}
-                            className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 hover:bg-red-100"
+                            className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Trash2 className="h-3 w-3" /> Delete
                           </button>
@@ -751,8 +757,9 @@ export function AdminConsole({
                     </label>
                     <select
                       value={editRole}
+                      disabled={editingUser.id === currentUserId}
                       onChange={(e) => setEditRole(e.target.value as typeof editRole)}
-                      className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm disabled:bg-slate-100"
                     >
                       <option value="WORKER">WORKER</option>
                       <option value="MANAGER">MANAGER (max 10)</option>
@@ -817,10 +824,11 @@ export function AdminConsole({
                     <input
                       type="checkbox"
                       checked={editIsActive}
+                      disabled={editingUser.id === currentUserId}
                       onChange={(e) => setEditIsActive(e.target.checked)}
                       className="h-4 w-4 accent-slate-900"
                     />
-                    Account Active
+                    Account Active {editingUser.id === currentUserId ? "(Cannot deactivate yourself)" : ""}
                   </label>
                 </div>
 
