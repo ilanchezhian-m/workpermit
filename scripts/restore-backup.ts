@@ -23,6 +23,8 @@ interface RestoreBackupFile {
   approvals?: Array<Record<string, unknown>>;
   extensions?: Array<Record<string, unknown>>;
   permitVersions?: Array<Record<string, unknown>>;
+  cancellationAcks?: Array<Record<string, unknown>>;
+  systemSettings?: Array<Record<string, unknown>>;
   auditLogs?: Array<Record<string, unknown>>;
 }
 
@@ -125,6 +127,10 @@ async function main() {
           hrApprovedAt: p.hrApprovedAt ? new Date(String(p.hrApprovedAt)) : null,
           closedAt: p.closedAt ? new Date(String(p.closedAt)) : null,
           expiredAt: p.expiredAt ? new Date(String(p.expiredAt)) : null,
+          cancelledAt: p.cancelledAt ? new Date(String(p.cancelledAt)) : null,
+          cancelledById: p.cancelledById ? String(p.cancelledById) : null,
+          cancellationReason: p.cancellationReason ? String(p.cancellationReason) : null,
+          cancellationCategory: p.cancellationCategory ? String(p.cancellationCategory) : null,
           lastActionComment: p.lastActionComment ? String(p.lastActionComment) : null,
         },
       });
@@ -202,6 +208,36 @@ async function main() {
           version: Number(pv.version),
           snapshot: String(pv.snapshot),
         },
+      });
+    }
+  }
+
+  if (data.cancellationAcks) {
+    for (const ack of data.cancellationAcks) {
+      const id = String(ack.id);
+      await prisma.permitCancellationAck.upsert({
+        where: { id },
+        update: {},
+        create: {
+          id,
+          permitId: String(ack.permitId),
+          userId: String(ack.userId),
+          recipientRole: String(ack.recipientRole),
+          status: String(ack.status),
+          acknowledgedAt: ack.acknowledgedAt ? new Date(String(ack.acknowledgedAt)) : null,
+          ackIp: ack.ackIp ? String(ack.ackIp) : null,
+          ackDevice: ack.ackDevice ? String(ack.ackDevice) : null,
+        },
+      });
+    }
+  }
+
+  if (data.systemSettings) {
+    for (const s of data.systemSettings) {
+      await prisma.systemSetting.upsert({
+        where: { key: String(s.key) },
+        update: { value: String(s.value) },
+        create: { key: String(s.key), value: String(s.value) },
       });
     }
   }

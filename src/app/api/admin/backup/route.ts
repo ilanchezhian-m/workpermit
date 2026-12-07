@@ -30,6 +30,6 @@ export async function POST(req: Request) {
   const auth = await requireApiUser(req, ["ADMIN"]);
   if ("response" in auth) return auth.response;
 
-  const result = await runDailyBackupJob();
+  const result = await runDailyBackupJob({ force: true });
   return NextResponse.json(result);
 }

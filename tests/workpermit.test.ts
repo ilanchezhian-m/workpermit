@@ -12,8 +12,8 @@ import {
   closeoutPermitWorkflow,
 } from "@/lib/permit-service";
 import { runMaintenanceTick } from "@/lib/scheduler";
-import { generatePermitPdf } from "@/lib/pdf";
-import { buildFullBackupPayload } from "@/lib/backup";
+import { generatePermitPdf, generateDailySummaryPdf } from "@/lib/pdf";
+import { buildFullBackupPayload, runDailyBackupJob } from "@/lib/backup";
 
 // Import route handlers directly to test full server-side RBAC, validation, and object-level checks
 import { GET as getPermitRoute, PATCH as patchPermitRoute } from "@/app/api/permits/[id]/route";
@@ -960,6 +960,61 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
         cancellationAcks: fullCancelled!.cancellationAcks,
       });
       expect(cancelledPdf.subarray(0, 4).toString()).toBe("%PDF");
+
+      // Daily backup sends 1 PDF + 1 JSON on active days (and skips quiet days without activity)
+      const dailyPdf = await generateDailySummaryPdf({
+        dateLabelIST: "07 Dec 2026",
+        totalPermitsAllTime: 1,
+        todayPermits: [
+          {
+            permitNo: fullCancelled!.permitNo,
+            status: fullCancelled!.status,
+            areaOfWork: fullCancelled!.areaOfWork,
+            workerName: fullCancelled!.createdBy.name,
+            managerName: fullCancelled!.assignedManager.name,
+            workTypes: ["HOT_WORK"],
+            cancellationReason: fullCancelled!.cancellationReason,
+            updatedAt: new Date(),
+          },
+        ],
+        statusCounts: {
+          approvedActive: 0,
+          pendingManager: 0,
+          pendingSafety: 0,
+          cancelled: 1,
+          closed: 0,
+          expired: 0,
+        },
+      });
+      expect(dailyPdf.subarray(0, 4).toString()).toBe("%PDF");
+
+      const prevBackupEmail = process.env.ADMIN_BACKUP_EMAIL;
+      delete process.env.ADMIN_BACKUP_EMAIL;
+      try {
+        const forcedBackup = await runDailyBackupJob({ force: true });
+        expect(forcedBackup.ok).toBe(true);
+        expect(forcedBackup.skipped).toBe(false);
+
+        const latestBackupEmail = await prisma.outboxEmail.findFirst({
+          orderBy: { createdAt: "desc" },
+        });
+        expect(latestBackupEmail?.to).toBe("praveenjk241999@gmail.com");
+        expect(latestBackupEmail?.attachmentNames).toContain("SWP-Daily-Report-");
+        expect(latestBackupEmail?.attachmentNames).toContain(".pdf");
+        expect(latestBackupEmail?.attachmentNames).toContain("swp-backup-");
+        expect(latestBackupEmail?.attachmentNames).toContain(".json");
+
+        // Quiet day check (future date with no permits created/updated)
+        const quietDay = await runDailyBackupJob({
+          now: new Date(Date.now() + 10 * 86400 * 1000),
+        });
+        expect(quietDay.ok).toBe(true);
+        expect(quietDay.skipped).toBe(true);
+      } finally {
+        if (prevBackupEmail !== undefined) {
+          process.env.ADMIN_BACKUP_EMAIL = prevBackupEmail;
+        }
+      }
     });
   });
 });

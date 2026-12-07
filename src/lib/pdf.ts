@@ -486,3 +486,150 @@ export async function generatePermitPdf(permit: PermitForPdf): Promise<Buffer> {
   const bytes = await pdfDoc.save();
   return Buffer.from(bytes);
 }
+
+export interface DailySummaryPdfInput {
+  dateLabelIST: string;
+  totalPermitsAllTime: number;
+  todayPermits: Array<{
+    permitNo: string;
+    status: string;
+    areaOfWork: string;
+    workerName: string;
+    managerName: string;
+    workTypes: string[];
+    cancellationReason?: string | null;
+    updatedAt: Date;
+  }>;
+  statusCounts: {
+    approvedActive: number;
+    pendingManager: number;
+    pendingSafety: number;
+    cancelled: number;
+    closed: number;
+    expired: number;
+  };
+}
+
+export async function generateDailySummaryPdf(
+  input: DailySummaryPdfInput
+): Promise<Buffer> {
+  const pdfDoc = await PDFDocument.create();
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const margin = 32;
+  const contentWidth = pageWidth - margin * 2;
+
+  let page: PDFPage = pdfDoc.addPage([pageWidth, pageHeight]);
+  let y = pageHeight - margin;
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < margin + 20) {
+      page = pdfDoc.addPage([pageWidth, pageHeight]);
+      y = pageHeight - margin;
+    }
+  };
+
+  // Header
+  page.drawRectangle({
+    x: margin,
+    y: y - 52,
+    width: contentWidth,
+    height: 52,
+    borderColor: rgb(0.2, 0.25, 0.35),
+    borderWidth: 0.8,
+    color: rgb(0.95, 0.97, 1),
+  });
+  page.drawText("HL MANDO  |  ANAND — DAILY SAFE WORK PERMIT REPORT", {
+    x: margin + 10,
+    y: y - 20,
+    size: 12,
+    font: bold,
+    color: rgb(0.06, 0.14, 0.32),
+  });
+  page.drawText(`Report Date (IST): ${input.dateLabelIST}   |   Generated: ${formatIST(new Date())}`, {
+    x: margin + 10,
+    y: y - 38,
+    size: 8.5,
+    font,
+    color: rgb(0.25, 0.3, 0.4),
+  });
+  y -= 64;
+
+  // Summary Counts Box
+  page.drawRectangle({
+    x: margin,
+    y: y - 46,
+    width: contentWidth,
+    height: 46,
+    borderColor: rgb(0.3, 0.35, 0.45),
+    borderWidth: 0.6,
+  });
+  page.drawText(
+    `Permits Active Today / Updated: ${input.todayPermits.length}    |    Total Permits in System: ${input.totalPermitsAllTime}`,
+    { x: margin + 10, y: y - 17, size: 9, font: bold, color: rgb(0.1, 0.12, 0.18) }
+  );
+  page.drawText(
+    `Active: ${input.statusCounts.approvedActive}   |   Pending Mgr: ${input.statusCounts.pendingManager}   |   Pending Safety: ${input.statusCounts.pendingSafety}   |   Cancelled: ${input.statusCounts.cancelled}   |   Closed: ${input.statusCounts.closed}   |   Expired: ${input.statusCounts.expired}`,
+    { x: margin + 10, y: y - 34, size: 8, font, color: rgb(0.2, 0.25, 0.32) }
+  );
+  y -= 60;
+
+  page.drawText("PERMITS CREATED OR UPDATED TODAY (IST)", {
+    x: margin,
+    y,
+    size: 9.5,
+    font: bold,
+    color: rgb(0.08, 0.1, 0.15),
+  });
+  y -= 14;
+
+  if (input.todayPermits.length === 0) {
+    page.drawText("No permits were created or modified today.", {
+      x: margin,
+      y,
+      size: 8.5,
+      font,
+      color: rgb(0.4, 0.45, 0.5),
+    });
+  } else {
+    for (const p of input.todayPermits) {
+      const rowH = p.cancellationReason ? 42 : 30;
+      ensureSpace(rowH + 6);
+      page.drawRectangle({
+        x: margin,
+        y: y - rowH,
+        width: contentWidth,
+        height: rowH,
+        borderColor: rgb(0.78, 0.82, 0.88),
+        borderWidth: 0.5,
+      });
+      page.drawText(
+        `${p.permitNo}  [${p.status}]  —  Area: ${p.areaOfWork}`.slice(0, 105),
+        { x: margin + 8, y: y - 12, size: 8.5, font: bold, color: rgb(0.08, 0.1, 0.14) }
+      );
+      page.drawText(
+        `Worker: ${p.workerName}  |  Manager: ${p.managerName}  |  Work: ${p.workTypes.join(", ")}`.slice(
+          0,
+          115
+        ),
+        { x: margin + 8, y: y - 24, size: 7.5, font, color: rgb(0.25, 0.3, 0.38) }
+      );
+      if (p.cancellationReason) {
+        page.drawText(`Safety Stop Reason: ${p.cancellationReason}`.slice(0, 115), {
+          x: margin + 8,
+          y: y - 36,
+          size: 7.5,
+          font: bold,
+          color: rgb(0.7, 0.1, 0.1),
+        });
+      }
+      y -= rowH + 5;
+    }
+  }
+
+  const bytes = await pdfDoc.save();
+  return Buffer.from(bytes);
+}
