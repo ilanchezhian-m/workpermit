@@ -60,6 +60,26 @@ async function main() {
     },
   });
 
+  // 1c. Additional Admin Account (praveenjk241999@gmail.com)
+  await prisma.user.upsert({
+    where: { email: "praveenjk241999@gmail.com" },
+    update: {
+      role: "ADMIN",
+      isActive: true,
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+    create: {
+      name: "Praveen (Admin)",
+      email: "praveenjk241999@gmail.com",
+      passwordHash: ownerAdminHash,
+      role: "ADMIN",
+      isActive: true,
+      employeeId: "HLM-ADM-003",
+      mustChangePassword: false,
+    },
+  });
+
   // 2. Exactly 10 Managers
   const managerNames = [
     "Arun Kumar (Assembly HOD)",
