@@ -1,8 +1,13 @@
 import { prisma } from "./prisma";
 import { PERMIT_CONFIG, WorkTypeKey } from "./permit-config";
 import { recordAuditLog } from "./audit";
-import { sendPermitTemplateEmail } from "./email";
+import {
+  sendCancellationAckReminderEmail,
+  sendCancellationEmail,
+  sendPermitTemplateEmail,
+} from "./email";
 import { generatePermitPdf } from "./pdf";
+import { getCommonManagerAuthConfig } from "./common-manager";
 import {
   PermitFormData,
   permitFormDataSchema,
@@ -105,6 +110,13 @@ export async function verifyDigitalSignature(params: {
   }
 
   const valid = await verifyPassword(params.password, user.passwordHash);
+  if (!valid && user.role === "MANAGER") {
+    const commonMgr = await getCommonManagerAuthConfig();
+    if (commonMgr && commonMgr.enabled) {
+      const commonValid = await verifyPassword(params.password, commonMgr.passwordHash);
+      if (commonValid) return { ok: true };
+    }
+  }
   if (!valid) {
     return { ok: false, error: "Incorrect password for digital signature." };
   }
@@ -118,10 +130,15 @@ export async function getPermitForPdf(permitId: string) {
     include: {
       createdBy: { select: { name: true, email: true } },
       assignedManager: { select: { name: true, email: true } },
+      cancelledBy: { select: { name: true, email: true } },
       persons: true,
       approvals: {
         include: { user: { select: { name: true, role: true } } },
         orderBy: { signedAt: "asc" },
+      },
+      cancellationAcks: {
+        include: { user: { select: { name: true, email: true, role: true } } },
+        orderBy: { createdAt: "asc" },
       },
     },
   });
@@ -138,12 +155,17 @@ export async function getPermitForPdf(permitId: string) {
     safetyApprovedAt: permit.safetyApprovedAt,
     hrApprovedAt: permit.hrApprovedAt,
     closedAt: permit.closedAt,
+    cancelledAt: permit.cancelledAt,
+    cancelledBy: permit.cancelledBy,
+    cancellationReason: permit.cancellationReason,
+    cancellationCategory: permit.cancellationCategory,
     workTypes: parseWorkTypes(permit.workTypes),
     formData: parseFormData(permit.formData),
     createdBy: permit.createdBy,
     assignedManager: permit.assignedManager,
     persons: permit.persons,
     approvals: permit.approvals,
+    cancellationAcks: permit.cancellationAcks,
   };
 }
 
@@ -825,4 +847,343 @@ export async function closeoutPermitWorkflow(params: {
   });
 
   return { ok: true as const, permit: updated };
+}
+
+const CANCELLABLE_STATUSES = [
+  "PENDING_MANAGER",
+  "PENDING_SAFETY",
+  "PENDING_HR",
+  "APPROVED",
+  "EXTENSION_PENDING",
+];
+
+export async function cancelPermitWorkflow(params: {
+  permitId: string;
+  actorId: string;
+  actorRole: UserRole;
+  actorName: string;
+  reason: string;
+  category?: string | null;
+  password?: string;
+  otpCode?: string;
+  ip: string;
+}) {
+  if (params.actorRole !== "SAFETY" && params.actorRole !== "ADMIN") {
+    return {
+      ok: false as const,
+      status: 403,
+      error: "Only SAFETY and ADMIN roles can cancel a permit.",
+    };
+  }
+
+  const permit = await prisma.permit.findUnique({
+    where: { id: params.permitId },
+    include: {
+      createdBy: true,
+      assignedManager: true,
+    },
+  });
+
+  if (!permit) {
+    return { ok: false as const, status: 404, error: "Permit not found." };
+  }
+
+  if (!CANCELLABLE_STATUSES.includes(permit.status)) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: `Permit in status ${permit.status} cannot be cancelled.`,
+    };
+  }
+
+  const sigCheck = await verifyDigitalSignature({
+    userId: params.actorId,
+    password: params.password,
+    otpCode: params.otpCode,
+  });
+  if (!sigCheck.ok) {
+    return {
+      ok: false as const,
+      status: 401,
+      error: sigCheck.error ?? "Personal verification failed.",
+    };
+  }
+
+  const now = new Date();
+  const cleanReason = params.reason.trim();
+  const cleanCategory = params.category?.trim() || null;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const p = await tx.permit.update({
+      where: { id: permit.id },
+      data: {
+        status: "CANCELLED",
+        cancelledById: params.actorId,
+        cancelledAt: now,
+        cancellationReason: cleanReason,
+        cancellationCategory: cleanCategory,
+        lastActionComment: cleanReason,
+        ackReminderSentAt: null,
+      },
+      include: {
+        createdBy: true,
+        assignedManager: true,
+        cancelledBy: { select: { id: true, name: true, role: true } },
+      },
+    });
+
+    await tx.extension.updateMany({
+      where: {
+        permitId: permit.id,
+        status: { in: ["PENDING_MANAGER", "PENDING_SAFETY"] },
+      },
+      data: { status: "REJECTED" },
+    });
+
+    // Create recipient acknowledgement rows for Worker (creator) and Assigned Manager
+    await tx.permitCancellationAck.createMany({
+      data: [
+        {
+          permitId: permit.id,
+          userId: permit.createdById,
+          recipientRole: "WORKER",
+          status: "PENDING",
+        },
+        {
+          permitId: permit.id,
+          userId: permit.assignedManagerId,
+          recipientRole: "MANAGER",
+          status: "PENDING",
+        },
+      ],
+    });
+
+    await tx.auditLog.create({
+      data: {
+        userId: params.actorId,
+        action: "PERMIT_CANCELLED",
+        permitId: permit.id,
+        details: JSON.stringify({
+          permitNo: permit.permitNo,
+          cancelledBy: params.actorName,
+          cancelledAt: now.toISOString(),
+          category: cleanCategory,
+          reason: cleanReason,
+        }),
+        ip: params.ip,
+      },
+    });
+
+    return p;
+  });
+
+  const [safetyUsers, adminUsers] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: "SAFETY", isActive: true },
+      select: { id: true, email: true },
+    }),
+    prisma.user.findMany({
+      where: { role: "ADMIN", isActive: true },
+      select: { id: true, email: true },
+    }),
+  ]);
+
+  const stopWorkMessage = `STOP WORK: Permit ${updated.permitNo} was cancelled due to a safety issue. Reason: ${cleanReason}`;
+
+  // In-app notifications: Worker, Assigned Manager, all Safety users, and Admin
+  await createInAppNotifications(
+    [
+      updated.createdById,
+      updated.assignedManagerId,
+      ...safetyUsers.map((s) => s.id),
+      ...adminUsers.map((a) => a.id),
+    ],
+    updated.id,
+    "PERMIT_CANCELLED",
+    stopWorkMessage
+  );
+
+  // Email ONLY to Assigned Manager, all Safety users, and Admin (NO email to worker)
+  const emailRecipients = Array.from(
+    new Set([
+      updated.assignedManager.email,
+      ...safetyUsers.map((s) => s.email),
+      ...adminUsers.map((a) => a.email),
+    ])
+  );
+
+  await sendCancellationEmail({
+    to: emailRecipients,
+    permitId: updated.id,
+    permitNo: updated.permitNo,
+    areaOfWork: updated.areaOfWork,
+    workTypes: parseWorkTypes(updated.workTypes),
+    cancelledByName: params.actorName,
+    cancelledAt: now,
+    reason: cleanReason,
+    category: cleanCategory,
+  });
+
+  return { ok: true as const, permit: updated };
+}
+
+export async function acknowledgeCancellationWorkflow(params: {
+  permitId: string;
+  actorId: string;
+  ip: string;
+  userAgent?: string | null;
+}) {
+  const permit = await prisma.permit.findUnique({
+    where: { id: params.permitId },
+    select: { id: true, permitNo: true, status: true },
+  });
+  if (!permit) {
+    return { ok: false as const, status: 404, error: "Permit not found." };
+  }
+  if (permit.status !== "CANCELLED") {
+    return {
+      ok: false as const,
+      status: 400,
+      error: "Only CANCELLED permits can be acknowledged.",
+    };
+  }
+
+  const ackRecord = await prisma.permitCancellationAck.findUnique({
+    where: {
+      permitId_userId: {
+        permitId: params.permitId,
+        userId: params.actorId,
+      },
+    },
+  });
+
+  if (!ackRecord) {
+    return {
+      ok: false as const,
+      status: 403,
+      error: "Access denied. Only listed recipients (creating worker and assigned manager) can acknowledge.",
+    };
+  }
+
+  if (ackRecord.status === "ACKNOWLEDGED") {
+    return {
+      ok: false as const,
+      status: 409,
+      error: "You have already acknowledged this cancellation.",
+    };
+  }
+
+  const now = new Date();
+  const device = params.userAgent?.slice(0, 200) || "Unknown device";
+
+  const updatedAck = await prisma.$transaction(async (tx) => {
+    const updated = await tx.permitCancellationAck.update({
+      where: { id: ackRecord.id },
+      data: {
+        status: "ACKNOWLEDGED",
+        acknowledgedAt: now,
+        ackIp: params.ip,
+        ackDevice: device,
+      },
+    });
+
+    await tx.notification.updateMany({
+      where: {
+        permitId: params.permitId,
+        userId: params.actorId,
+        type: "PERMIT_CANCELLED",
+        readAt: null,
+      },
+      data: { readAt: now },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        userId: params.actorId,
+        action: "CANCELLATION_ACKNOWLEDGED",
+        permitId: params.permitId,
+        details: JSON.stringify({
+          permitNo: permit.permitNo,
+          recipientRole: ackRecord.recipientRole,
+          acknowledgedAt: now.toISOString(),
+          device,
+        }),
+        ip: params.ip,
+      },
+    });
+
+    return updated;
+  });
+
+  return { ok: true as const, acknowledgement: updatedAck };
+}
+
+export async function sendManualCancellationReminder(params: {
+  permitId: string;
+  actorId: string;
+  actorRole: UserRole;
+  ip: string;
+}) {
+  if (params.actorRole !== "SAFETY" && params.actorRole !== "ADMIN") {
+    return { ok: false as const, status: 403, error: "Only SAFETY or ADMIN can send reminders." };
+  }
+
+  const permit = await prisma.permit.findUnique({
+    where: { id: params.permitId },
+    include: {
+      createdBy: true,
+      assignedManager: true,
+      cancellationAcks: {
+        include: { user: { select: { id: true, name: true, email: true } } },
+      },
+    },
+  });
+  if (!permit) {
+    return { ok: false as const, status: 404, error: "Permit not found." };
+  }
+  if (permit.status !== "CANCELLED") {
+    return { ok: false as const, status: 400, error: "Permit is not cancelled." };
+  }
+
+  const pendingAcks = permit.cancellationAcks.filter((a) => a.status === "PENDING");
+  if (pendingAcks.length === 0) {
+    return {
+      ok: false as const,
+      status: 400,
+      error: "All recipients have already acknowledged this cancellation.",
+    };
+  }
+
+  const safetyUsers = await prisma.user.findMany({
+    where: { role: "SAFETY", isActive: true },
+    select: { id: true, email: true },
+  });
+
+  const pendingNames = pendingAcks.map((a) => `${a.user.name} (${a.recipientRole})`).join(", ");
+  const now = new Date();
+
+  await prisma.permit.update({
+    where: { id: permit.id },
+    data: { ackReminderSentAt: now },
+  });
+
+  await sendCancellationAckReminderEmail({
+    to: Array.from(new Set([permit.assignedManager.email, ...safetyUsers.map((s) => s.email)])),
+    permitId: permit.id,
+    permitNo: permit.permitNo,
+    areaOfWork: permit.areaOfWork,
+    workerName: pendingNames,
+    cancelledAt: permit.cancelledAt ?? now,
+    reason: permit.cancellationReason ?? "Safety stop",
+  });
+
+  await recordAuditLog({
+    userId: params.actorId,
+    action: "CANCELLATION_ACK_MANUAL_REMINDER",
+    permitId: permit.id,
+    details: { permitNo: permit.permitNo, pendingRecipients: pendingNames },
+    ip: params.ip,
+  });
+
+  return { ok: true as const, pendingCount: pendingAcks.length };
 }

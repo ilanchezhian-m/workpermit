@@ -29,7 +29,7 @@ export function ManagerDashboardClient({ permits }: { permits: ManagerPermitItem
     ["PENDING_SAFETY", "PENDING_HR", "APPROVED", "CLOSED", "EXPIRED"].includes(p.status)
   );
   const rejectedList = permits.filter((p) =>
-    ["REJECTED", "SENT_BACK"].includes(p.status)
+    ["REJECTED", "SENT_BACK", "CANCELLED"].includes(p.status)
   );
 
   const activeList =
@@ -83,7 +83,7 @@ export function ManagerDashboardClient({ permits }: { permits: ManagerPermitItem
             }`}
           >
             <XCircle className="h-4 w-4 text-red-600" />
-            Rejected / Sent back ({rejectedList.length})
+            Rejected / Sent back / Cancelled ({rejectedList.length})
           </button>
         </div>
       </div>

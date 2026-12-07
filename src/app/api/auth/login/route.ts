@@ -15,6 +15,7 @@ import { PERMIT_CONFIG } from "@/lib/permit-config";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getClientIp, recordAuditLog } from "@/lib/audit";
 import { sendOtpEmail } from "@/lib/email";
+import { getCommonManagerAuthConfig } from "@/lib/common-manager";
 
 export async function POST(req: Request) {
   try {
@@ -49,6 +50,45 @@ export async function POST(req: Request) {
   }
 
   const { email, password } = parsed.data;
+
+  // Check Common Shared Manager Login first (if enabled by Admin)
+  const commonMgr = await getCommonManagerAuthConfig();
+  if (commonMgr && commonMgr.enabled && email === commonMgr.email) {
+    const commonOk = await verifyPassword(password, commonMgr.passwordHash);
+    if (!commonOk) {
+      await recordAuditLog({
+        action: "LOGIN_COMMON_MANAGER_FAILED",
+        details: { email },
+        ip,
+      });
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    }
+
+    const activeManagers = await prisma.user.findMany({
+      where: { role: "MANAGER", isActive: true },
+      select: { id: true, name: true, email: true, employeeId: true },
+      orderBy: { name: "asc" },
+    });
+
+    if (activeManagers.length === 0) {
+      return NextResponse.json(
+        { error: "No active managers are configured. Contact Admin." },
+        { status: 403 }
+      );
+    }
+
+    const challengeToken = await signChallengeToken({
+      userId: "COMMON_MANAGER",
+      purpose: "SELECT_MANAGER",
+    });
+
+    return NextResponse.json({
+      requiresManagerSelect: true,
+      challengeToken,
+      managers: activeManagers,
+    });
+  }
+
   const user = await prisma.user.findUnique({ where: { email } });
 
   if (!user) {

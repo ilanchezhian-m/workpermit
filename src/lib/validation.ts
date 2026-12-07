@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PERMIT_CONFIG, WORK_TYPES, WorkTypeKey } from "./permit-config";
+import { CANCELLATION_CATEGORIES, PERMIT_CONFIG, WORK_TYPES, WorkTypeKey } from "./permit-config";
 
 export const ROLES = ["WORKER", "MANAGER", "SAFETY", "ADMIN"] as const;
 export type UserRole = (typeof ROLES)[number];
@@ -15,6 +15,7 @@ export const PERMIT_STATUSES = [
   "REJECTED",
   "EXPIRED",
   "EXTENSION_PENDING",
+  "CANCELLED",
 ] as const;
 export type PermitStatus = (typeof PERMIT_STATUSES)[number];
 
@@ -319,4 +320,32 @@ export const extensionRequestSchema = z.object({
 export const reassignPermitSchema = z.object({
   newManagerId: z.string().trim().min(1, "New manager is required"),
   reason: z.string().trim().min(5, "Reason for reassignment is required").max(500),
+});
+
+export const cancelPermitSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(10, "Reason for cancellation must be at least 10 characters")
+    .max(1000),
+  category: z.enum(CANCELLATION_CATEGORIES).optional().or(z.literal("")),
+  password: z.string().optional(),
+  otpCode: z.string().trim().optional(),
+});
+
+export const acknowledgeCancellationSchema = z.object({
+  confirmed: z.literal(true, {
+    error: "You must confirm that all work under this permit has stopped.",
+  }),
+});
+
+export const selectCommonManagerSchema = z.object({
+  challengeToken: z.string().min(1),
+  managerId: z.string().min(1, "Please select your manager profile"),
+});
+
+export const commonManagerConfigSchema = z.object({
+  enabled: z.boolean(),
+  email: z.string().trim().email("Valid login ID email is required").toLowerCase(),
+  password: changePasswordSchema.shape.newPassword.optional().or(z.literal("")),
 });

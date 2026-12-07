@@ -15,6 +15,7 @@ export interface SendMailInput {
   text: string;
   html: string;
   attachments?: EmailAttachment[];
+  highPriority?: boolean;
 }
 
 function getAppBaseUrl(): string {
@@ -87,6 +88,15 @@ export async function sendMail(input: SendMailInput): Promise<void> {
       subject: input.subject,
       text: input.text,
       html: input.html,
+      ...(input.highPriority
+        ? {
+            priority: "high" as const,
+            headers: {
+              "X-Priority": "1",
+              Importance: "high",
+            },
+          }
+        : {}),
       attachments: input.attachments?.map((a) => ({
         filename: a.filename,
         content: a.content,
@@ -365,5 +375,117 @@ export async function sendPasswordResetEmail(params: {
     subject: "Password Reset - Digital Safe Work Permit",
     text,
     html,
+  });
+}
+
+export async function sendCancellationEmail(params: {
+  to: string | string[];
+  permitId: string;
+  permitNo: string;
+  areaOfWork: string;
+  workTypes: string[];
+  cancelledByName: string;
+  cancelledAt: Date;
+  reason: string;
+  category?: string | null;
+}) {
+  const baseUrl = getAppBaseUrl();
+  const actionUrl = `${baseUrl}/permits/${params.permitId}`;
+  const workTypesText = formatWorkTypesLabels(params.workTypes);
+  const cancelledTime = formatIST(params.cancelledAt);
+
+  const subject = `STOP WORK: Permit ${params.permitNo} cancelled due to a safety issue`;
+  const text = [
+    `STOP WORK IMMEDIATELY AND DO NOT RESUME UNDER THIS PERMIT.`,
+    ``,
+    `Permit No: ${params.permitNo}`,
+    `Area of Work: ${params.areaOfWork}`,
+    `Work Types: ${workTypesText}`,
+    `Cancelled By: ${params.cancelledByName}`,
+    `Cancelled At: ${cancelledTime}`,
+    params.category ? `Category: ${params.category}` : "",
+    `Reason: ${params.reason}`,
+    ``,
+    `Stop work immediately and do not resume under this permit.`,
+    `Open Permit & Acknowledge: ${actionUrl}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const html = `
+  <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #dc2626; border-radius: 8px; overflow: hidden;">
+    <div style="background: #b91c1c; color: #ffffff; padding: 16px 20px;">
+      <div style="font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: bold;">HL Mando &bull; Anand &bull; HIGH PRIORITY SAFETY STOP</div>
+      <div style="font-size: 18px; font-weight: bold; margin-top: 4px;">STOP WORK: Permit ${escapeHtml(params.permitNo)} Cancelled</div>
+    </div>
+    <div style="padding: 20px; color: #1e293b;">
+      <p style="margin: 0 0 14px 0; padding: 12px; background: #fef2f2; border-left: 4px solid #dc2626; font-weight: bold; color: #991b1b;">
+        Stop work immediately and do not resume under this permit.
+      </p>
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px;">
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold; width: 35%;">Permit Number</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(params.permitNo)}</td></tr>
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Area of Work</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(params.areaOfWork)}</td></tr>
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Work Types</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(workTypesText)}</td></tr>
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Cancelled By</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(params.cancelledByName)}</td></tr>
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Cancelled At</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(cancelledTime)}</td></tr>
+        ${params.category ? `<tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Category</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(params.category)}</td></tr>` : ""}
+        <tr><td style="padding: 6px 8px; border: 1px solid #e2e8f0; background: #f8fafc; font-weight: bold;">Reason</td><td style="padding: 6px 8px; border: 1px solid #e2e8f0;">${escapeHtml(params.reason)}</td></tr>
+      </table>
+      <a href="${escapeHtml(actionUrl)}" style="display: inline-block; background: #b91c1c; color: #ffffff; text-decoration: none; font-weight: bold; padding: 10px 18px; border-radius: 6px; font-size: 14px;">Open Permit &amp; Acknowledge</a>
+    </div>
+  </div>`;
+
+  await sendMail({
+    to: params.to,
+    subject,
+    text,
+    html,
+    highPriority: true,
+  });
+}
+
+export async function sendCancellationAckReminderEmail(params: {
+  to: string | string[];
+  permitId: string;
+  permitNo: string;
+  areaOfWork: string;
+  workerName: string;
+  cancelledAt: Date;
+  reason: string;
+}) {
+  const baseUrl = getAppBaseUrl();
+  const actionUrl = `${baseUrl}/permits/${params.permitId}`;
+  const subject = `REMINDER: Worker ${params.workerName} has not confirmed stop work for cancelled permit ${params.permitNo}`;
+  const text = [
+    `ACKNOWLEDGEMENT OVERDUE FOR CANCELLED PERMIT`,
+    ``,
+    `Permit No: ${params.permitNo}`,
+    `Area of Work: ${params.areaOfWork}`,
+    `Worker Pending Confirmation: ${params.workerName}`,
+    `Cancelled At: ${formatIST(params.cancelledAt)}`,
+    `Cancellation Reason: ${params.reason}`,
+    ``,
+    `Please follow up immediately to ensure work has stopped and the worker confirms on the portal.`,
+    `View Permit Acknowledgements: ${actionUrl}`,
+  ].join("\n");
+
+  const html = `
+  <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 2px solid #dc2626; border-radius: 8px; overflow: hidden;">
+    <div style="background: #991b1b; color: #ffffff; padding: 14px 20px;">
+      <div style="font-size: 16px; font-weight: bold;">Acknowledgement Reminder: ${escapeHtml(params.permitNo)}</div>
+    </div>
+    <div style="padding: 18px; color: #1e293b; font-size: 14px;">
+      <p><strong>${escapeHtml(params.workerName)}</strong> has not confirmed stop work for cancelled permit <strong>${escapeHtml(params.permitNo)}</strong> (Area: ${escapeHtml(params.areaOfWork)}).</p>
+      <p><strong>Cancelled At:</strong> ${escapeHtml(formatIST(params.cancelledAt))}<br/><strong>Reason:</strong> ${escapeHtml(params.reason)}</p>
+      <a href="${escapeHtml(actionUrl)}" style="display: inline-block; background: #991b1b; color: #ffffff; text-decoration: none; font-weight: bold; padding: 10px 16px; border-radius: 6px;">View Acknowledgements</a>
+    </div>
+  </div>`;
+
+  await sendMail({
+    to: params.to,
+    subject,
+    text,
+    html,
+    highPriority: true,
   });
 }

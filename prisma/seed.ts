@@ -139,6 +139,23 @@ async function main() {
     });
   }
 
+  // 5b. Common Shared Manager Login Configuration
+  const existingCommonMgr = await prisma.systemSetting.findUnique({
+    where: { key: "common_manager_auth" },
+  });
+  if (!existingCommonMgr) {
+    await prisma.systemSetting.create({
+      data: {
+        key: "common_manager_auth",
+        value: JSON.stringify({
+          enabled: true,
+          email: "manager@hlmando.local",
+          passwordHash: demoPasswordHash,
+        }),
+      },
+    });
+  }
+
   // 6. Seed Sample Permits if none exist
   const existingPermits = await prisma.permit.count();
   if (existingPermits === 0) {

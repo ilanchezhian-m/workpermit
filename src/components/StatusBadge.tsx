@@ -40,6 +40,7 @@ export function PermitProgressLine({
   const isRejected = status === "REJECTED";
   const isSentBack = status === "SENT_BACK";
   const isExpired = status === "EXPIRED";
+  const isCancelled = status === "CANCELLED";
 
   const reached: Record<string, boolean> = {
     SUBMITTED: Boolean(submittedAt) && status !== "DRAFT",
@@ -87,6 +88,11 @@ export function PermitProgressLine({
         {isExpired && (
           <span className="rounded-md bg-rose-100 px-2 py-0.5 font-semibold text-rose-900">
             Expired
+          </span>
+        )}
+        {isCancelled && (
+          <span className="rounded-md bg-red-600 px-2 py-0.5 font-bold text-white">
+            Cancelled (Safety Stop)
           </span>
         )}
       </div>

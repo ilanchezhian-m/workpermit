@@ -19,7 +19,15 @@ import { buildFullBackupPayload } from "@/lib/backup";
 import { GET as getPermitRoute, PATCH as patchPermitRoute } from "@/app/api/permits/[id]/route";
 import { GET as listPermitsRoute, POST as createPermitRoute } from "@/app/api/permits/route";
 import { POST as decisionRoute } from "@/app/api/permits/[id]/decision/route";
+import { POST as cancelRoute } from "@/app/api/permits/[id]/cancel/route";
+import { POST as acknowledgeRoute } from "@/app/api/permits/[id]/acknowledge/route";
+import { POST as extendRoute } from "@/app/api/permits/[id]/extend/route";
+import { POST as closeoutRoute } from "@/app/api/permits/[id]/closeout/route";
+import { POST as remindAckRoute } from "@/app/api/permits/[id]/remind-ack/route";
+import { GET as notificationsRoute } from "@/app/api/notifications/route";
 import { POST as loginRoute } from "@/app/api/auth/login/route";
+import { POST as selectManagerRoute } from "@/app/api/auth/select-manager/route";
+import { upsertCommonManagerAuthConfig } from "@/lib/common-manager";
 import { GET as adminUsersRoute, POST as createAdminUserRoute } from "@/app/api/admin/users/route";
 import {
   PATCH as updateAdminUserRoute,
@@ -661,6 +669,297 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
       expect(activeHistDelRes.status).toBe(409);
       const histJson = await activeHistDelRes.json();
       expect(histJson.canDeactivate).toBe(true);
+    });
+  });
+
+  describe("5. Common Manager Login & Cancel Permit with Acknowledgement", () => {
+    it("supports single common manager login + manager profile selection", async () => {
+      await upsertCommonManagerAuthConfig({
+        enabled: true,
+        email: "manager@hlmando.local",
+        password: testPassword,
+      });
+
+      const step1 = await loginRoute(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "10.1.1.1" },
+          body: JSON.stringify({
+            email: "manager@hlmando.local",
+            password: testPassword,
+          }),
+        })
+      );
+      expect(step1.status).toBe(200);
+      const step1Json = await step1.json();
+      expect(step1Json.requiresManagerSelect).toBe(true);
+      expect(Array.isArray(step1Json.managers)).toBe(true);
+      expect(step1Json.managers.some((m: { id: string }) => m.id === managerAId)).toBe(true);
+
+      const step2 = await selectManagerRoute(
+        new Request("http://localhost/api/auth/select-manager", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            challengeToken: step1Json.challengeToken,
+            managerId: managerAId,
+          }),
+        })
+      );
+      expect(step2.status).toBe(200);
+      const step2Json = await step2.json();
+      expect(step2Json.ok).toBe(true);
+      expect(step2Json.user.id).toBe(managerAId);
+      expect(step2Json.user.role).toBe("MANAGER");
+    });
+
+    it("enforces cancel permissions, recipient-only single acknowledgement, reminders, and Safety counts", async () => {
+      // Create a fresh PENDING_MANAGER permit for Worker A -> Manager A
+      const now = new Date();
+      const cancelPermit = await prisma.permit.create({
+        data: {
+          permitNo: `SWP-TEST-CANCEL-${Date.now()}`,
+          status: "PENDING_MANAGER",
+          createdById: workerAId,
+          assignedManagerId: managerAId,
+          areaOfWork: "Paint Shop",
+          validFrom: new Date(now.getTime() + 60000),
+          validTo: new Date(now.getTime() + 4 * 3600000),
+          submittedAt: now,
+          workTypes: JSON.stringify(["HOT_WORK"]),
+          formData: JSON.stringify(
+            permitFormDataSchema.parse({
+              contractorName: "Anand",
+              hotWork: { controls: ["Fire extinguisher"] },
+              contractorDeclaration: { accepted: true, name: "Worker A", signature: "Worker A" },
+            })
+          ),
+          persons: {
+            create: [{ name: "Worker Person A", age: 27, signature: "Worker Person A" }],
+          },
+        },
+      });
+
+      // Worker and Manager cannot cancel (403)
+      const workerCancelRes = await cancelRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/cancel`, cookieWorkerA, {
+          method: "POST",
+          body: { reason: "Trying to cancel as worker", password: testPassword },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(workerCancelRes.status).toBe(403);
+
+      const mgrCancelRes = await cancelRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/cancel`, cookieManagerA, {
+          method: "POST",
+          body: { reason: "Trying to cancel as manager", password: testPassword },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(mgrCancelRes.status).toBe(403);
+
+      // Safety cancels with valid reason & password
+      const safetyCancelRes = await cancelRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/cancel`, cookieSafety, {
+          method: "POST",
+          body: {
+            reason: "Gas leak detected near Paint Shop booth, stop work immediately.",
+            category: "Fire/gas risk",
+            password: testPassword,
+          },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(safetyCancelRes.status).toBe(200);
+      const cancelledJson = await safetyCancelRes.json();
+      expect(cancelledJson.permit.status).toBe("CANCELLED");
+
+      // Cannot approve, extend, or close a CANCELLED permit
+      const approveAfterCancel = await decisionRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/decision`, cookieManagerA, {
+          method: "POST",
+          body: { action: "APPROVE", password: testPassword },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(approveAfterCancel.status).toBe(400);
+
+      const extendAfterCancel = await extendRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/extend`, cookieWorkerA, {
+          method: "POST",
+          body: {
+            newValidTo: new Date(now.getTime() + 6 * 3600000).toISOString(),
+            reason: "Need more time",
+            eshInformedConfirmed: true,
+            mandoSupervisorName: "Sup",
+            supervisorMobile: "9999999999",
+          },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(extendAfterCancel.status).toBe(400);
+
+      const closeAfterCancel = await closeoutRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/closeout`, cookieWorkerA, {
+          method: "POST",
+          body: {
+            cancelledAndReady: true,
+            engineerName: "Eng",
+            signature: "Eng",
+          },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(closeAfterCancel.status).toBe(400);
+
+      // Worker A and Manager A both see the pending cancellation banner in notifications API
+      const notifWorkerA = await notificationsRoute(
+        makeAuthReq("http://localhost/api/notifications", cookieWorkerA)
+      );
+      const notifWorkerJson = await notifWorkerA.json();
+      expect(
+        notifWorkerJson.pendingCancellations.some(
+          (c: { permitId: string }) => c.permitId === cancelPermit.id
+        )
+      ).toBe(true);
+
+      // Unlisted users (Worker B, Manager B, Safety) CANNOT acknowledge (403)
+      const workerBAck = await acknowledgeRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/acknowledge`, cookieWorkerB, {
+          method: "POST",
+          body: { confirmed: true },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(workerBAck.status).toBe(403);
+
+      const safetyAck = await acknowledgeRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/acknowledge`, cookieSafety, {
+          method: "POST",
+          body: { confirmed: true },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(safetyAck.status).toBe(403);
+
+      // Backdate cancelledAt by 20 minutes to test 15-minute unacknowledged reminder
+      await prisma.permit.update({
+        where: { id: cancelPermit.id },
+        data: { cancelledAt: new Date(Date.now() - 20 * 60 * 1000) },
+      });
+
+      const tickBeforeAck = await runMaintenanceTick();
+      expect(tickBeforeAck.cancellationAckRemindersSent).toBe(1);
+
+      // Second tick does NOT re-send reminder
+      const tickRepeat = await runMaintenanceTick();
+      expect(tickRepeat.cancellationAckRemindersSent).toBe(0);
+
+      // Worker A acknowledges -> succeeds (200) and cannot acknowledge twice (409)
+      const workerAAck = await acknowledgeRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/acknowledge`, cookieWorkerA, {
+          method: "POST",
+          body: { confirmed: true },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(workerAAck.status).toBe(200);
+
+      const workerAAckAgain = await acknowledgeRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/acknowledge`, cookieWorkerA, {
+          method: "POST",
+          body: { confirmed: true },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(workerAAckAgain.status).toBe(409);
+
+      // After Worker A acknowledged, resetting ackReminderSentAt and running tick does NOT send worker-pending reminder
+      await prisma.permit.update({
+        where: { id: cancelPermit.id },
+        data: { ackReminderSentAt: null },
+      });
+      const tickAfterWorkerAck = await runMaintenanceTick();
+      expect(tickAfterWorkerAck.cancellationAckRemindersSent).toBe(0);
+
+      // Safety counts check: 1 acknowledged (Worker A), 1 pending (Manager A)
+      const acksBeforeMgr = await prisma.permitCancellationAck.findMany({
+        where: { permitId: cancelPermit.id },
+      });
+      expect(acksBeforeMgr.filter((a) => a.status === "ACKNOWLEDGED").length).toBe(1);
+      expect(acksBeforeMgr.filter((a) => a.status === "PENDING").length).toBe(1);
+
+      // Manual reminder while Manager A still pending succeeds
+      const manualRem = await remindAckRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/remind-ack`, cookieSafety, {
+          method: "POST",
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(manualRem.status).toBe(200);
+      expect((await manualRem.json()).pendingCount).toBe(1);
+
+      // Manager A acknowledges -> both acknowledged -> banner clears & manual reminder returns 400
+      const mgrAAck = await acknowledgeRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/acknowledge`, cookieManagerA, {
+          method: "POST",
+          body: { confirmed: true },
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(mgrAAck.status).toBe(200);
+
+      const acksAfterAll = await prisma.permitCancellationAck.findMany({
+        where: { permitId: cancelPermit.id },
+      });
+      expect(acksAfterAll.filter((a) => a.status === "ACKNOWLEDGED").length).toBe(2);
+      expect(acksAfterAll.filter((a) => a.status === "PENDING").length).toBe(0);
+
+      const manualRemAfterAll = await remindAckRoute(
+        makeAuthReq(`http://localhost/api/permits/${cancelPermit.id}/remind-ack`, cookieSafety, {
+          method: "POST",
+        }),
+        { params: Promise.resolve({ id: cancelPermit.id }) }
+      );
+      expect(manualRemAfterAll.status).toBe(400);
+
+      // Cancelled PDF generates cleanly
+      const fullCancelled = await prisma.permit.findUnique({
+        where: { id: cancelPermit.id },
+        include: {
+          createdBy: { select: { name: true, email: true } },
+          assignedManager: { select: { name: true, email: true } },
+          cancelledBy: { select: { name: true, email: true } },
+          persons: true,
+          approvals: { include: { user: { select: { name: true, role: true } } } },
+          cancellationAcks: { include: { user: { select: { name: true, email: true, role: true } } } },
+        },
+      });
+      const cancelledPdf = await generatePermitPdf({
+        permitNo: fullCancelled!.permitNo,
+        status: fullCancelled!.status,
+        areaOfWork: fullCancelled!.areaOfWork,
+        validFrom: fullCancelled!.validFrom,
+        validTo: fullCancelled!.validTo,
+        submittedAt: fullCancelled!.submittedAt,
+        managerApprovedAt: fullCancelled!.managerApprovedAt,
+        safetyApprovedAt: fullCancelled!.safetyApprovedAt,
+        hrApprovedAt: fullCancelled!.hrApprovedAt,
+        closedAt: fullCancelled!.closedAt,
+        cancelledAt: fullCancelled!.cancelledAt,
+        cancelledBy: fullCancelled!.cancelledBy,
+        cancellationReason: fullCancelled!.cancellationReason,
+        cancellationCategory: fullCancelled!.cancellationCategory,
+        workTypes: JSON.parse(fullCancelled!.workTypes),
+        formData: permitFormDataSchema.parse(JSON.parse(fullCancelled!.formData)),
+        createdBy: fullCancelled!.createdBy,
+        assignedManager: fullCancelled!.assignedManager,
+        persons: fullCancelled!.persons,
+        approvals: fullCancelled!.approvals,
+        cancellationAcks: fullCancelled!.cancellationAcks,
+      });
+      expect(cancelledPdf.subarray(0, 4).toString()).toBe("%PDF");
     });
   });
 });

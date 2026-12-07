@@ -20,10 +20,15 @@ export async function GET(
     include: {
       createdBy: { select: { id: true, name: true, email: true, mobile: true } },
       assignedManager: { select: { id: true, name: true, email: true, mobile: true } },
+      cancelledBy: { select: { id: true, name: true, role: true } },
       persons: true,
       approvals: {
         include: { user: { select: { id: true, name: true, role: true } } },
         orderBy: { signedAt: "asc" },
+      },
+      cancellationAcks: {
+        include: { user: { select: { id: true, name: true, email: true, role: true } } },
+        orderBy: { createdAt: "asc" },
       },
       versions: { orderBy: { version: "desc" } },
       extensions: {

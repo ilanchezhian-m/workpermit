@@ -13,6 +13,11 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [otpMode, setOtpMode] = useState(false);
+  const [managerSelectMode, setManagerSelectMode] = useState(false);
+  const [managerOptions, setManagerOptions] = useState<
+    Array<{ id: string; name: string; email: string; employeeId?: string | null }>
+  >([]);
+  const [selectedManagerId, setSelectedManagerId] = useState("");
   const [challengeToken, setChallengeToken] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [error, setError] = useState("");
@@ -40,6 +45,14 @@ function LoginForm() {
         setError(String(data.error || `Sign in failed (${res.status}).`));
         return;
       }
+      if (data.requiresManagerSelect) {
+        const list = Array.isArray(data.managers) ? data.managers : [];
+        setManagerOptions(list);
+        setSelectedManagerId(list[0]?.id ?? "");
+        setChallengeToken(String(data.challengeToken || ""));
+        setManagerSelectMode(true);
+        return;
+      }
       if (data.requiresOtp) {
         setOtpMode(true);
         setChallengeToken(String(data.challengeToken || ""));
@@ -55,6 +68,42 @@ function LoginForm() {
       router.refresh();
     } catch {
       setError("Network error while signing in.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSelectManager = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/select-manager", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeToken, managerId: selectedManagerId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not select manager.");
+        return;
+      }
+      if (data.requiresOtp) {
+        setManagerSelectMode(false);
+        setOtpMode(true);
+        setChallengeToken(String(data.challengeToken || ""));
+        return;
+      }
+      const target =
+        data.mustChangePassword
+          ? "/change-password"
+          : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
+          ? nextPath
+          : data.redirectTo || "/manager";
+      router.push(target);
+      router.refresh();
+    } catch {
+      setError("Network error selecting manager.");
     } finally {
       setLoading(false);
     }
@@ -104,7 +153,11 @@ function LoginForm() {
             Digital Safe Work Permit
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {otpMode ? "Enter 6-digit OTP sent to your email" : "Sign in with your assigned account"}
+            {otpMode
+              ? "Enter 6-digit OTP sent to your email"
+              : managerSelectMode
+              ? "Select your Manager profile to open your dashboard"
+              : "Sign in with your assigned account"}
           </p>
         </div>
 
@@ -115,7 +168,44 @@ function LoginForm() {
           </div>
         )}
 
-        {!otpMode ? (
+        {managerSelectMode ? (
+          <form onSubmit={handleSelectManager} className="space-y-4">
+            <div>
+              <label className="mb-1 block text-sm font-semibold text-slate-700">
+                Select Your Manager Name
+              </label>
+              <select
+                required
+                value={selectedManagerId}
+                onChange={(e) => setSelectedManagerId(e.target.value)}
+                className="min-h-[48px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                {managerOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="min-h-[48px] w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {loading ? "Opening Manager Portal..." : "Continue to Manager Dashboard"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setManagerSelectMode(false);
+                setChallengeToken("");
+              }}
+              className="w-full text-center text-xs font-semibold text-slate-600 hover:underline"
+            >
+              Back to sign in
+            </button>
+          </form>
+        ) : !otpMode ? (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="mb-1 block text-sm font-semibold text-slate-700">
@@ -209,7 +299,8 @@ function LoginForm() {
           <div className="font-semibold text-slate-800">Demo Seed Logins (Password@123):</div>
           <div className="mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
             <span>Worker: worker1@anand.local</span>
-            <span>Manager: manager1@hlmando.local</span>
+            <span>Common Mgr: manager@hlmando.local</span>
+            <span>Manager 1: manager1@hlmando.local</span>
             <span>Safety: safety1@hlmando.local</span>
             <span>Admin: admin@hlmando.local</span>
           </div>

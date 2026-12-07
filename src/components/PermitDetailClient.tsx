@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CANCELLATION_CATEGORIES,
   WORK_TYPES,
   PERMIT_CONFIG,
 } from "@/lib/permit-config";
@@ -22,7 +23,20 @@ import {
   AlertCircle,
   Edit3,
   RefreshCw,
+  OctagonAlert,
+  BellRing,
 } from "lucide-react";
+
+interface CancellationAckItem {
+  id: string;
+  userId: string;
+  recipientRole: string;
+  status: string;
+  acknowledgedAt: string | null;
+  ackIp: string | null;
+  ackDevice: string | null;
+  user: { id: string; name: string; email: string; role: string };
+}
 
 interface ApprovalItem {
   id: string;
@@ -61,6 +75,10 @@ interface PermitDetailProps {
     safetyApprovedAt: string | null;
     closedAt: string | null;
     expiredAt: string | null;
+    cancelledAt: string | null;
+    cancelledBy: { id: string; name: string; role: string } | null;
+    cancellationReason: string | null;
+    cancellationCategory: string | null;
     version: number;
     lastActionComment: string | null;
     workTypes: string[];
@@ -69,6 +87,7 @@ interface PermitDetailProps {
     assignedManager: { id: string; name: string; email: string; mobile: string | null };
     persons: Array<{ id: string; name: string; age: number; signature: string }>;
     approvals: ApprovalItem[];
+    cancellationAcks: CancellationAckItem[];
     versions: Array<{ id: string; version: number; createdAt: string }>;
     extensions: ExtensionItem[];
   };
@@ -113,6 +132,32 @@ export function PermitDetailClient({
   // Admin reassign state
   const [newManagerId, setNewManagerId] = useState(permit.assignedManager.id);
   const [reassignReason, setReassignReason] = useState("");
+
+  // Cancel permit modal state (SAFETY / ADMIN)
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelCategory, setCancelCategory] = useState<string>("Unsafe condition found");
+  const [cancelSigMode, setCancelSigMode] = useState<"password" | "otp">("password");
+  const [cancelPassword, setCancelPassword] = useState("");
+  const [cancelOtp, setCancelOtp] = useState("");
+
+  // Cancellation acknowledgement confirm state (listed Worker / Assigned Manager)
+  const [showAckConfirm, setShowAckConfirm] = useState(false);
+  const [ackChecked, setAckChecked] = useState(false);
+
+  const canCancelPermit =
+    (currentUser.role === "SAFETY" || currentUser.role === "ADMIN") &&
+    ["PENDING_MANAGER", "PENDING_SAFETY", "PENDING_HR", "APPROVED", "EXTENSION_PENDING"].includes(
+      permit.status
+    );
+
+  const myCancelAck = permit.cancellationAcks.find((a) => a.userId === currentUser.id);
+  const canAcknowledgeCancellation =
+    permit.status === "CANCELLED" &&
+    Boolean(myCancelAck) &&
+    myCancelAck?.status === "PENDING";
+
+  const hasPendingAcks = permit.cancellationAcks.some((a) => a.status === "PENDING");
 
   const activeExtension = permit.extensions.find(
     (e) => e.status === "PENDING_MANAGER" || e.status === "PENDING_SAFETY"
@@ -306,6 +351,85 @@ export function PermitDetailClient({
     }
   };
 
+  const handleCancelPermitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/permits/${permit.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: cancelReason,
+          category: cancelCategory,
+          password: cancelSigMode === "password" ? cancelPassword : undefined,
+          otpCode: cancelSigMode === "otp" ? cancelOtp : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not cancel permit.");
+        return;
+      }
+      setShowCancelModal(false);
+      setCancelReason("");
+      setCancelPassword("");
+      setCancelOtp("");
+      setSuccessMsg("Permit cancelled (Safety Stop). Notifications have been sent.");
+      router.refresh();
+    } catch {
+      setError("Network error while cancelling permit.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmAcknowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/permits/${permit.id}/acknowledge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: ackChecked }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Acknowledgement failed.");
+        return;
+      }
+      setShowAckConfirm(false);
+      setSuccessMsg("Stop-work acknowledgement recorded.");
+      router.refresh();
+    } catch {
+      setError("Network error while recording acknowledgement.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendManualReminder = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/permits/${permit.id}/remind-ack`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to send reminder.");
+        return;
+      }
+      setSuccessMsg("Reminder sent to manager and safety team.");
+      router.refresh();
+    } catch {
+      setError("Network error.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       {/* Top Action Header */}
@@ -364,6 +488,15 @@ export function PermitDetailClient({
             >
               <QrCode className="h-4 w-4" /> Public Verify
             </Link>
+            {canCancelPermit && (
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(true)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-red-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-800"
+              >
+                <OctagonAlert className="h-4 w-4" /> Cancel Permit
+              </button>
+            )}
           </div>
         </div>
 
@@ -392,6 +525,277 @@ export function PermitDetailClient({
         <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
           <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* CANCELLED PERMIT SAFETY STOP BANNER + ACKNOWLEDGEMENT */}
+      {permit.status === "CANCELLED" && (
+        <div className="space-y-4 rounded-xl border-2 border-red-600 bg-red-50 p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <OctagonAlert className="mt-0.5 h-7 w-7 shrink-0 text-red-700" />
+              <div className="space-y-1">
+                <div className="text-lg font-extrabold text-red-900">
+                  PERMIT CANCELLED — STOP WORK IMMEDIATELY
+                </div>
+                <p className="text-sm font-semibold text-red-800">
+                  Reason: {permit.cancellationReason || "-"}
+                </p>
+                <div className="text-xs text-red-900">
+                  Cancelled by{" "}
+                  <strong>{permit.cancelledBy?.name ?? "Safety"}</strong> at{" "}
+                  <strong>{formatIST(permit.cancelledAt)}</strong>
+                  {permit.cancellationCategory
+                    ? ` • Category: ${permit.cancellationCategory}`
+                    : ""}
+                </div>
+                <div className="text-xs text-red-700">
+                  This cancellation is final and cannot be reopened. A new permit must be raised to resume work.
+                </div>
+              </div>
+            </div>
+
+            {canAcknowledgeCancellation && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAckChecked(false);
+                  setShowAckConfirm(true);
+                }}
+                className="min-h-[52px] rounded-xl bg-red-700 px-6 py-3 text-sm font-extrabold text-white shadow-md hover:bg-red-800"
+              >
+                Received, work stopped
+              </button>
+            )}
+
+            {myCancelAck && myCancelAck.status === "ACKNOWLEDGED" && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-100 px-4 py-2.5 text-xs font-bold text-emerald-900">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                Work-stop acknowledged at {formatIST(myCancelAck.acknowledgedAt)}
+              </div>
+            )}
+          </div>
+
+          {showAckConfirm && (
+            <form
+              onSubmit={handleConfirmAcknowledge}
+              className="space-y-3 rounded-xl border border-red-300 bg-white p-4"
+            >
+              <div className="text-sm font-bold text-slate-900">
+                Confirm Stop Work Acknowledgement
+              </div>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-red-200 bg-red-50/70 p-3 text-sm font-semibold text-red-950">
+                <input
+                  type="checkbox"
+                  checked={ackChecked}
+                  onChange={(e) => setAckChecked(e.target.checked)}
+                  className="mt-0.5 h-5 w-5 accent-red-700"
+                />
+                <span>I confirm all work under this permit has stopped</span>
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={busy || !ackChecked}
+                  className="min-h-[44px] rounded-lg bg-red-700 px-5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50"
+                >
+                  {busy ? "Recording..." : "Confirm & Record Acknowledgement"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAckConfirm(false)}
+                  className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Acknowledgements Panel */}
+          <div className="rounded-xl border border-red-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Acknowledgements ({permit.cancellationAcks.filter((a) => a.status === "ACKNOWLEDGED").length} /{" "}
+                {permit.cancellationAcks.length})
+              </h3>
+              {(currentUser.role === "SAFETY" || currentUser.role === "ADMIN") &&
+                hasPendingAcks && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleSendManualReminder}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    <BellRing className="h-3.5 w-3.5" /> Send reminder now
+                  </button>
+                )}
+            </div>
+            <div className="mt-3 divide-y divide-slate-200 text-xs">
+              {permit.cancellationAcks.map((ack) => (
+                <div
+                  key={ack.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                >
+                  <div>
+                    <span className="font-bold text-slate-900">{ack.user.name}</span>{" "}
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                      {ack.recipientRole}
+                    </span>
+                    {ack.recipientRole === "WORKER" && (
+                      <span className="ml-2 text-[11px] text-slate-500">
+                        (Counts for all listed workers on permit)
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    {ack.status === "ACKNOWLEDGED" ? (
+                      <div>
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-800">
+                          Acknowledged
+                        </span>
+                        <div className="mt-0.5 text-[11px] text-slate-600">
+                          {formatIST(ack.acknowledgedAt)}
+                          {ack.ackIp ? ` • IP: ${ack.ackIp}` : ""}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="rounded-full bg-red-100 px-2.5 py-0.5 font-bold text-red-800">
+                        Pending
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cancel Permit Modal (SAFETY / ADMIN) */}
+      {showCancelModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <form
+            onSubmit={handleCancelPermitSubmit}
+            className="w-full max-w-lg space-y-4 rounded-2xl border-2 border-red-600 bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-3 text-red-800">
+              <OctagonAlert className="h-5 w-5" />
+              <h3 className="text-base font-bold">
+                Cancel Permit {permit.permitNo} (Safety Stop)
+              </h3>
+            </div>
+
+            <p className="text-xs text-slate-600">
+              Cancelling is final and cannot be undone. The worker and assigned manager will be alerted to stop work immediately.
+            </p>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+                Category (Optional)
+              </label>
+              <select
+                value={cancelCategory}
+                onChange={(e) => setCancelCategory(e.target.value)}
+                className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              >
+                {CANCELLATION_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase text-slate-700">
+                Reason for Cancellation (Minimum 10 characters) *
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={10}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Describe the safety issue requiring immediate work stoppage..."
+                className="w-full rounded-lg border border-slate-300 p-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <Lock className="h-3.5 w-3.5 text-red-700" /> Personal Verification Required
+                </span>
+                <div className="flex gap-1 rounded bg-slate-200 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setCancelSigMode("password")}
+                    className={`rounded px-2 py-0.5 font-semibold ${
+                      cancelSigMode === "password" ? "bg-white" : ""
+                    }`}
+                  >
+                    Password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCancelSigMode("otp")}
+                    className={`rounded px-2 py-0.5 font-semibold ${
+                      cancelSigMode === "otp" ? "bg-white" : ""
+                    }`}
+                  >
+                    Email OTP
+                  </button>
+                </div>
+              </div>
+              {cancelSigMode === "password" ? (
+                <input
+                  type="password"
+                  required
+                  value={cancelPassword}
+                  onChange={(e) => setCancelPassword(e.target.value)}
+                  placeholder="Re-enter your password to confirm cancellation"
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                />
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={cancelOtp}
+                    onChange={(e) => setCancelOtp(e.target.value)}
+                    placeholder="6-digit OTP"
+                    className="min-h-[42px] flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRequestSignatureOtp}
+                    className="rounded-lg bg-slate-900 px-3 text-xs font-bold text-white"
+                  >
+                    Send OTP
+                  </button>
+                </div>
+              )}
+              {otpSentMsg && <p className="text-xs text-emerald-700">{otpSentMsg}</p>}
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[42px] rounded-lg bg-red-700 px-5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+              >
+                {busy ? "Cancelling..." : "Confirm Cancel Permit"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

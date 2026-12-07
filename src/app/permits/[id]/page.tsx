@@ -24,10 +24,15 @@ export default async function PermitDetailPage({
     include: {
       createdBy: { select: { id: true, name: true, email: true, mobile: true } },
       assignedManager: { select: { id: true, name: true, email: true, mobile: true } },
+      cancelledBy: { select: { id: true, name: true, role: true } },
       persons: true,
       approvals: {
         include: { user: { select: { id: true, name: true, role: true } } },
         orderBy: { signedAt: "asc" },
+      },
+      cancellationAcks: {
+        include: { user: { select: { id: true, name: true, email: true, role: true } } },
+        orderBy: { createdAt: "asc" },
       },
       versions: {
         select: { id: true, version: true, createdAt: true },
@@ -81,6 +86,10 @@ export default async function PermitDetailPage({
           safetyApprovedAt: permit.safetyApprovedAt?.toISOString() ?? null,
           closedAt: permit.closedAt?.toISOString() ?? null,
           expiredAt: permit.expiredAt?.toISOString() ?? null,
+          cancelledAt: permit.cancelledAt?.toISOString() ?? null,
+          cancelledBy: permit.cancelledBy ?? null,
+          cancellationReason: permit.cancellationReason ?? null,
+          cancellationCategory: permit.cancellationCategory ?? null,
           version: permit.version,
           lastActionComment: permit.lastActionComment,
           workTypes: parseWorkTypes(permit.workTypes),
@@ -96,6 +105,16 @@ export default async function PermitDetailPage({
             signedAt: a.signedAt.toISOString(),
             ip: a.ip,
             user: a.user,
+          })),
+          cancellationAcks: permit.cancellationAcks.map((ack) => ({
+            id: ack.id,
+            userId: ack.userId,
+            recipientRole: ack.recipientRole,
+            status: ack.status,
+            acknowledgedAt: ack.acknowledgedAt?.toISOString() ?? null,
+            ackIp: ack.ackIp ?? null,
+            ackDevice: ack.ackDevice ?? null,
+            user: ack.user,
           })),
           versions: permit.versions.map((v) => ({
             id: v.id,

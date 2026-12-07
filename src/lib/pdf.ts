@@ -26,6 +26,10 @@ export interface PermitForPdf {
   safetyApprovedAt: Date | null;
   hrApprovedAt: Date | null;
   closedAt: Date | null;
+  cancelledAt?: Date | null;
+  cancelledBy?: { name: string; email: string } | null;
+  cancellationReason?: string | null;
+  cancellationCategory?: string | null;
   workTypes: string[];
   formData: PermitFormData;
   createdBy: { name: string; email: string };
@@ -37,6 +41,13 @@ export interface PermitForPdf {
     signedAt: Date;
     comment: string | null;
     user: { name: string; role: string };
+  }>;
+  cancellationAcks?: Array<{
+    recipientRole: string;
+    status: string;
+    acknowledgedAt: Date | null;
+    ackIp: string | null;
+    user: { name: string; email: string; role: string };
   }>;
 }
 
@@ -415,6 +426,54 @@ export async function generatePermitPdf(permit: PermitForPdf): Promise<Buffer> {
   }
 
   y -= sigBoxH + 10;
+
+  // Cancelled Permit Safety Stop & Acknowledgements Table
+  if (permit.status === "CANCELLED") {
+    const ackRows = permit.cancellationAcks ?? [];
+    const cancelBoxH = 54 + Math.max(ackRows.length, 1) * 14;
+    ensureSpace(cancelBoxH + 16);
+    drawBox(margin, y, contentWidth, cancelBoxH, [1, 0.94, 0.94]);
+    drawText(
+      "SAFETY CANCELLATION (STOP WORK IMMEDIATELY)",
+      margin + 6,
+      y - 13,
+      9,
+      bold,
+      rgb(0.7, 0.08, 0.08)
+    );
+    drawText(
+      `Cancelled By: ${permit.cancelledBy?.name ?? "-"} | At: ${formatIST(permit.cancelledAt)}${
+        permit.cancellationCategory ? ` | Category: ${permit.cancellationCategory}` : ""
+      }`,
+      margin + 6,
+      y - 25,
+      7.6
+    );
+    drawText(
+      `Reason: ${permit.cancellationReason ?? "-"}`,
+      margin + 6,
+      y - 36,
+      7.8,
+      bold
+    );
+    drawText("Cancellation Acknowledgements:", margin + 6, y - 49, 7.8, bold);
+    let ay = y - 61;
+    if (ackRows.length === 0) {
+      drawText("No recipient records.", margin + 10, ay, 7.5);
+    } else {
+      for (const ack of ackRows) {
+        const line = `${ack.recipientRole}: ${ack.user.name} — ${ack.status}${
+          ack.acknowledgedAt
+            ? ` at ${formatIST(ack.acknowledgedAt)}${ack.ackIp ? ` (IP: ${ack.ackIp})` : ""}`
+            : ""
+        }`;
+        drawText(line, margin + 10, ay, 7.5);
+        ay -= 13;
+      }
+    }
+    y -= cancelBoxH + 8;
+  }
+
   drawText(`Verify authenticity online: ${verifyUrl}`, margin, y, 7.2, font, rgb(0.35, 0.4, 0.48));
 
   const bytes = await pdfDoc.save();

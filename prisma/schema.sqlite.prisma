@@ -32,10 +32,18 @@ model User {
   approvals           Approval[]
   notifications       Notification[]
   auditLogs           AuditLog[]
-  requestedExtensions Extension[]    @relation("ExtensionRequester")
+  requestedExtensions Extension[]             @relation("ExtensionRequester")
+  cancelledPermits    Permit[]                @relation("PermitCancelledBy")
+  cancellationAcks    PermitCancellationAck[]
 
   @@index([role])
   @@index([managerId])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
 
 model UserSession {
@@ -98,6 +106,12 @@ model Permit {
   hrApprovedAt           DateTime?
   closedAt               DateTime?
   expiredAt              DateTime?
+  cancelledAt            DateTime?
+  cancelledById          String?
+  cancelledBy            User?     @relation("PermitCancelledBy", fields: [cancelledById], references: [id])
+  cancellationReason     String?
+  cancellationCategory   String?
+  ackReminderSentAt      DateTime?
   expiryReminderSentAt   DateTime?
   managerReminder4hSentAt DateTime?
   managerReminder8hSentAt DateTime?
@@ -105,17 +119,36 @@ model Permit {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
-  persons       PermitPerson[]
-  approvals     Approval[]
-  notifications Notification[]
-  auditLogs     AuditLog[]
-  versions      PermitVersion[]
-  extensions    Extension[]
+  persons          PermitPerson[]
+  approvals        Approval[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  versions         PermitVersion[]
+  extensions       Extension[]
+  cancellationAcks PermitCancellationAck[]
 
   @@index([createdById])
   @@index([assignedManagerId])
   @@index([status])
   @@index([validTo])
+}
+
+model PermitCancellationAck {
+  id             String    @id @default(cuid())
+  permitId       String
+  permit         Permit    @relation(fields: [permitId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipientRole  String    // WORKER | MANAGER
+  status         String    @default("PENDING") // PENDING | ACKNOWLEDGED
+  acknowledgedAt DateTime?
+  ackIp          String?
+  ackDevice      String?
+  createdAt      DateTime  @default(now())
+
+  @@unique([permitId, userId])
+  @@index([userId, status])
+  @@index([permitId])
 }
 
 model PermitPerson {

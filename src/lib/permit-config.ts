@@ -12,6 +12,10 @@ export const PERMIT_CONFIG = {
     const val = Number(process.env.MANAGER_ESCALATION_HOURS ?? 8);
     return Number.isFinite(val) && val > 0 ? val : 8;
   },
+  get cancellationAckReminderMinutes(): number {
+    const val = Number(process.env.CANCELLATION_ACK_REMINDER_MINUTES ?? 15);
+    return Number.isFinite(val) && val > 0 ? val : 15;
+  },
   get enableOtp2fa(): boolean {
     return process.env.ENABLE_OTP_2FA === "true";
   },
@@ -130,6 +134,17 @@ export const HAND_GLOVE_OPTIONS = [
   "Paint/thinner",
 ] as const;
 
+export const CANCELLATION_CATEGORIES = [
+  "Unsafe condition found",
+  "PPE not followed",
+  "Fire/gas risk",
+  "Weather",
+  "Incident nearby",
+  "Other",
+] as const;
+
+export type CancellationCategory = (typeof CANCELLATION_CATEGORIES)[number];
+
 export const PERMIT_STATUS_META: Record<
   string,
   { label: string; color: string; bg: string; border: string }
@@ -193,5 +208,11 @@ export const PERMIT_STATUS_META: Record<
     color: "text-teal-900",
     bg: "bg-teal-100",
     border: "border-teal-300",
+  },
+  CANCELLED: {
+    label: "Cancelled (Safety Stop)",
+    color: "text-red-900",
+    bg: "bg-red-100",
+    border: "border-red-400",
   },
 };

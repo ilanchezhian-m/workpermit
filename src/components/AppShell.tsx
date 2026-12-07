@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, LogOut, ShieldCheck, KeyRound, CheckCheck } from "lucide-react";
+import {
+  Bell,
+  LogOut,
+  ShieldCheck,
+  KeyRound,
+  CheckCheck,
+  OctagonAlert,
+} from "lucide-react";
 import type { UserRole } from "@/lib/validation";
 
 interface NotificationItem {
@@ -15,6 +22,17 @@ interface NotificationItem {
   createdAt: string;
 }
 
+interface PendingCancellationItem {
+  ackId: string;
+  permitId: string;
+  permitNo: string;
+  areaOfWork: string;
+  reason: string | null;
+  category: string | null;
+  cancelledAt: string | null;
+  cancelledByName: string;
+}
+
 export function AppShell({
   user,
   children,
@@ -24,6 +42,9 @@ export function AppShell({
 }) {
   const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [pendingCancellations, setPendingCancellations] = useState<
+    PendingCancellationItem[]
+  >([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [bellOpen, setBellOpen] = useState(false);
 
@@ -37,6 +58,7 @@ export function AppShell({
       if (!res.ok) return;
       const data = await res.json();
       setNotifications(data.notifications ?? []);
+      setPendingCancellations(data.pendingCancellations ?? []);
       setUnreadCount(data.unreadCount ?? 0);
     } catch {
       // ignore transient network errors
@@ -45,7 +67,7 @@ export function AppShell({
 
   useEffect(() => {
     loadNotifications();
-    const timer = setInterval(loadNotifications, 30000);
+    const timer = setInterval(loadNotifications, 20000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -73,6 +95,10 @@ export function AppShell({
       : user.role === "SAFETY"
       ? "/safety"
       : "/admin";
+
+  const showStopWorkBanner =
+    (user.role === "WORKER" || user.role === "MANAGER") &&
+    pendingCancellations.length > 0;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -145,10 +171,20 @@ export function AppShell({
                             if (n.permitId) router.push(`/permits/${n.permitId}`);
                           }}
                           className={`cursor-pointer p-3 text-xs transition hover:bg-slate-50 ${
-                            !n.readAt ? "bg-blue-50/60 font-medium" : "text-slate-600"
+                            !n.readAt
+                              ? n.type === "PERMIT_CANCELLED"
+                                ? "bg-red-50 font-semibold"
+                                : "bg-blue-50/60 font-medium"
+                              : "text-slate-600"
                           }`}
                         >
-                          <p className="leading-snug text-slate-900">{n.message}</p>
+                          <p
+                            className={`leading-snug ${
+                              n.type === "PERMIT_CANCELLED" ? "text-red-900" : "text-slate-900"
+                            }`}
+                          >
+                            {n.message}
+                          </p>
                           <p className="mt-1 text-[11px] text-slate-400">
                             {new Date(n.createdAt).toLocaleString("en-IN", {
                               timeZone: "Asia/Kolkata",
@@ -181,6 +217,38 @@ export function AppShell({
           </div>
         </div>
       </header>
+
+      {/* Red Full-Width Stop-Work Banner on every page until acknowledged */}
+      {showStopWorkBanner && (
+        <div className="w-full border-b-2 border-red-900 bg-red-700 text-white shadow-md">
+          <div className="mx-auto max-w-7xl space-y-2 px-4 py-3">
+            {pendingCancellations.map((c) => (
+              <div
+                key={c.ackId}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-800/80 px-3.5 py-2.5"
+              >
+                <div className="flex items-start gap-2.5">
+                  <OctagonAlert className="mt-0.5 h-5 w-5 shrink-0 text-yellow-300" />
+                  <div className="text-xs sm:text-sm">
+                    <div className="font-bold">
+                      Permit {c.permitNo} was cancelled due to a safety issue. Stop work immediately.
+                    </div>
+                    <div className="mt-0.5 text-red-100">
+                      Area: {c.areaOfWork} • Reason: {c.reason || "Safety stop"}
+                    </div>
+                  </div>
+                </div>
+                <Link
+                  href={`/permits/${c.permitId}`}
+                  className="inline-flex min-h-[38px] shrink-0 items-center rounded-lg bg-white px-4 py-1.5 text-xs font-bold text-red-900 shadow-sm hover:bg-red-50"
+                >
+                  Open &amp; Acknowledge
+                </Link>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto max-w-7xl px-3 py-5 sm:px-6">{children}</main>
     </div>

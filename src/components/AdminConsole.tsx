@@ -73,12 +73,16 @@ interface OutboxRow {
 
 interface ReportsData {
   totalPermits: number;
+  cancelledCount: number;
   avgManagerApprovalMinutes: number;
   avgFinalApprovalMinutes: number;
   perDay: Array<{ date: string; count: number }>;
   perManager: Array<{ managerName: string; count: number }>;
   perWorkType: Array<{ workType: string; count: number }>;
   perStatus: Array<{ status: string; count: number }>;
+  cancelledByCategory: Array<{ category: string; count: number }>;
+  cancelledByArea: Array<{ area: string; count: number }>;
+  cancelledByMonth: Array<{ month: string; count: number }>;
 }
 
 export function AdminConsole({
@@ -142,6 +146,12 @@ export function AdminConsole({
   const [reassignTargetId, setReassignTargetId] = useState("");
   const [reassignManagerId, setReassignManagerId] = useState("");
   const [reassignReason, setReassignReason] = useState("");
+
+  // Common Manager Shared Login Settings
+  const [commonMgrEnabled, setCommonMgrEnabled] = useState(true);
+  const [commonMgrEmail, setCommonMgrEmail] = useState("manager@hlmando.local");
+  const [commonMgrPassword, setCommonMgrPassword] = useState("");
+  const [savingCommonMgr, setSavingCommonMgr] = useState(false);
 
   const managers = users.filter((u) => u.role === "MANAGER" && u.isActive);
   const allManagersCount = users.filter((u) => u.role === "MANAGER").length;
@@ -278,7 +288,50 @@ export function AdminConsole({
     }
   };
 
+  const loadCommonManagerConfig = async () => {
+    const res = await fetch("/api/admin/common-manager");
+    if (res.ok) {
+      const data = await res.json();
+      if (data.config) {
+        setCommonMgrEnabled(Boolean(data.config.enabled));
+        setCommonMgrEmail(String(data.config.email || "manager@hlmando.local"));
+      }
+    }
+  };
+
+  const handleSaveCommonManagerConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMsg("");
+    setSavingCommonMgr(true);
+    try {
+      const res = await fetch("/api/admin/common-manager", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: commonMgrEnabled,
+          email: commonMgrEmail,
+          password: commonMgrPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not save common manager login settings.");
+        return;
+      }
+      setCommonMgrPassword("");
+      setMsg(
+        `Common Manager Login saved (${data.config.email}, ${
+          data.config.enabled ? "Enabled" : "Disabled"
+        }).`
+      );
+    } finally {
+      setSavingCommonMgr(false);
+    }
+  };
+
   useEffect(() => {
+    if (tab === "USERS") loadCommonManagerConfig();
     if (tab === "REPORTS") loadReports();
     if (tab === "AUDIT") loadAuditLogs();
     if (tab === "BACKUP") loadOutbox();
@@ -471,6 +524,56 @@ export function AdminConsole({
 
       {tab === "USERS" && (
         <div className="space-y-5">
+          {/* Common Manager Login Settings */}
+          <form
+            onSubmit={handleSaveCommonManagerConfig}
+            className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 shadow-sm sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Common Manager Login (Shared ID &amp; Password)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  All managers can sign in with this single common ID &amp; password and pick their name, while individual manager emails in the list below still receive targeted alerts &amp; notifications.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={commonMgrEnabled}
+                  onChange={(e) => setCommonMgrEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-blue-700"
+                />
+                Enabled
+              </label>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <input
+                type="email"
+                required
+                placeholder="Common Manager Login ID (e.g. manager@hlmando.local)"
+                value={commonMgrEmail}
+                onChange={(e) => setCommonMgrEmail(e.target.value)}
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="New Common Password (leave blank to keep current)"
+                value={commonMgrPassword}
+                onChange={(e) => setCommonMgrPassword(e.target.value)}
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={savingCommonMgr}
+                className="min-h-[40px] rounded-lg bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+              >
+                {savingCommonMgr ? "Saving..." : "Save Common Manager Login"}
+              </button>
+            </div>
+          </form>
+
           <form
             onSubmit={handleCreateUser}
             className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
@@ -1067,10 +1170,18 @@ export function AdminConsole({
 
       {tab === "REPORTS" && reports && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-xs font-bold uppercase text-slate-500">Total Permits</div>
               <div className="mt-1 text-3xl font-bold text-slate-900">{reports.totalPermits}</div>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 shadow-sm">
+              <div className="text-xs font-bold uppercase text-red-700">
+                Cancelled (Safety Stop)
+              </div>
+              <div className="mt-1 text-3xl font-bold text-red-800">
+                {reports.cancelledCount}
+              </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="text-xs font-bold uppercase text-slate-500">
@@ -1129,6 +1240,64 @@ export function AdminConsole({
                   </li>
                 ))}
               </ul>
+            </div>
+          </div>
+
+          {/* Cancelled Permits Breakdown */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-red-900">Cancelled by Category</h3>
+              {reports.cancelledByCategory.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">No cancelled permits.</p>
+              ) : (
+                <ul className="mt-2 space-y-1 text-xs">
+                  {reports.cancelledByCategory.map((c) => (
+                    <li
+                      key={c.category}
+                      className="flex justify-between border-b border-slate-100 py-1"
+                    >
+                      <span>{c.category}</span>
+                      <strong>{c.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-red-900">Cancelled by Area</h3>
+              {reports.cancelledByArea.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">No cancelled permits.</p>
+              ) : (
+                <ul className="mt-2 space-y-1 text-xs">
+                  {reports.cancelledByArea.map((a) => (
+                    <li
+                      key={a.area}
+                      className="flex justify-between border-b border-slate-100 py-1"
+                    >
+                      <span>{a.area}</span>
+                      <strong>{a.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-red-900">Cancelled by Month</h3>
+              {reports.cancelledByMonth.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">No cancelled permits.</p>
+              ) : (
+                <ul className="mt-2 space-y-1 text-xs">
+                  {reports.cancelledByMonth.map((m) => (
+                    <li
+                      key={m.month}
+                      className="flex justify-between border-b border-slate-100 py-1"
+                    >
+                      <span>{m.month}</span>
+                      <strong>{m.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>

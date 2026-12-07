@@ -2,7 +2,7 @@ import cron from "node-cron";
 import { prisma } from "./prisma";
 import { PERMIT_CONFIG } from "./permit-config";
 import { recordAuditLog } from "./audit";
-import { sendPermitTemplateEmail } from "./email";
+import { sendCancellationAckReminderEmail, sendPermitTemplateEmail } from "./email";
 import { createInAppNotifications, parseWorkTypes } from "./permit-service";
 import { runDailyBackupJob } from "./backup";
 
@@ -12,6 +12,7 @@ export async function runMaintenanceTick(now = new Date()) {
     expiryRemindersSent: 0,
     manager4hRemindersSent: 0,
     manager8hEscalationsSent: 0,
+    cancellationAckRemindersSent: 0,
   };
 
   // 1. Auto-expire APPROVED permits whose validTo has passed
@@ -176,6 +177,75 @@ export async function runMaintenanceTick(now = new Date()) {
         comment: `ESCALATION: Waiting for over ${PERMIT_CONFIG.managerEscalationHours} hours without manager action.`,
       });
       results.manager8hEscalationsSent += 1;
+    }
+  }
+
+  // 5. Cancelled permits awaiting worker acknowledgement after 15 minutes (configurable)
+  const ackThreshold = new Date(
+    now.getTime() - PERMIT_CONFIG.cancellationAckReminderMinutes * 60 * 1000
+  );
+  const overdueCancelled = await prisma.permit.findMany({
+    where: {
+      status: "CANCELLED",
+      cancelledAt: { lte: ackThreshold },
+      ackReminderSentAt: null,
+      cancellationAcks: {
+        some: {
+          recipientRole: "WORKER",
+          status: "PENDING",
+        },
+      },
+    },
+    include: {
+      createdBy: { select: { id: true, name: true } },
+      assignedManager: { select: { id: true, name: true, email: true } },
+    },
+  });
+
+  if (overdueCancelled.length > 0) {
+    const safetyUsers = await prisma.user.findMany({
+      where: { role: "SAFETY", isActive: true },
+      select: { id: true, email: true },
+    });
+
+    for (const permit of overdueCancelled) {
+      await prisma.permit.update({
+        where: { id: permit.id },
+        data: { ackReminderSentAt: now },
+      });
+
+      const emailTargets = Array.from(
+        new Set([permit.assignedManager.email, ...safetyUsers.map((s) => s.email)])
+      );
+
+      await sendCancellationAckReminderEmail({
+        to: emailTargets,
+        permitId: permit.id,
+        permitNo: permit.permitNo,
+        areaOfWork: permit.areaOfWork,
+        workerName: permit.createdBy.name,
+        cancelledAt: permit.cancelledAt ?? now,
+        reason: permit.cancellationReason ?? "Safety stop",
+      });
+
+      await createInAppNotifications(
+        [permit.assignedManagerId, ...safetyUsers.map((s) => s.id)],
+        permit.id,
+        "CANCELLATION_ACK_REMINDER",
+        `Worker ${permit.createdBy.name} has NOT confirmed stop work for cancelled permit ${permit.permitNo}.`
+      );
+
+      await recordAuditLog({
+        action: "CANCELLATION_ACK_REMINDER_SENT",
+        permitId: permit.id,
+        details: {
+          permitNo: permit.permitNo,
+          workerName: permit.createdBy.name,
+          minutesOverdue: PERMIT_CONFIG.cancellationAckReminderMinutes,
+        },
+      });
+
+      results.cancellationAckRemindersSent += 1;
     }
   }
 
