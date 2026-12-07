@@ -302,7 +302,6 @@ function LoginForm() {
             <span>Common Mgr: manager@hlmando.local</span>
             <span>Manager 1: manager1@hlmando.local</span>
             <span>Safety: safety1@hlmando.local</span>
-            <span>Admin: admin@hlmando.local</span>
           </div>
         </div>
       </div>

@@ -8,40 +8,18 @@ async function main() {
 
   const demoPasswordHash = await bcrypt.hash("Password@123", 10);
 
-  // 1. Admin (auto-recover default admin if no active ADMIN exists in DB)
-  const activeAdminsCount = await prisma.user.count({
-    where: { role: "ADMIN", isActive: true },
-  });
-
-  const admin = await prisma.user.upsert({
+  // 1. Revoke admin access for legacy demo admin@hlmando.local if present
+  await prisma.user.updateMany({
     where: { email: "admin@hlmando.local" },
-    update:
-      activeAdminsCount === 0
-        ? {
-            isActive: true,
-            role: "ADMIN",
-            failedLogins: 0,
-            lockedUntil: null,
-          }
-        : {
-            failedLogins: 0,
-            lockedUntil: null,
-          },
-    create: {
-      name: "Rajesh Sharma (Admin)",
-      email: "admin@hlmando.local",
-      passwordHash: demoPasswordHash,
-      role: "ADMIN",
-      isActive: true,
-      mobile: "9800000001",
-      employeeId: "HLM-ADM-001",
-      mustChangePassword: false,
+    data: {
+      role: "WORKER",
+      isActive: false,
     },
   });
 
   // 1b. Owner Admin Account (ilanchezhian27@gmail.com)
   const ownerAdminHash = await bcrypt.hash("Praveen@24", 10);
-  await prisma.user.upsert({
+  const admin = await prisma.user.upsert({
     where: { email: "ilanchezhian27@gmail.com" },
     update: {
       role: "ADMIN",
@@ -568,8 +546,7 @@ async function main() {
 
   console.log("Seed completed successfully!");
   console.log("Demo credentials (Password@123):");
-  console.log("  ADMIN:   admin@hlmando.local");
-  console.log("  MANAGER: manager1@hlmando.local .. manager10@hlmando.local");
+  console.log("  MANAGER: manager1@hlmando.local .. manager10@hlmando.local (or Common: manager@hlmando.local)");
   console.log("  SAFETY:  safety1@hlmando.local .. safety3@hlmando.local");
   console.log("  WORKER:  worker1@anand.local .. worker15@anand.local");
 }
