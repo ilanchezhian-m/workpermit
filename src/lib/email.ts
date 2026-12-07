@@ -19,7 +19,16 @@ export interface SendMailInput {
 }
 
 function getAppBaseUrl(): string {
-  return (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+  if (process.env.APP_BASE_URL && process.env.APP_BASE_URL.trim().length > 0) {
+    return process.env.APP_BASE_URL.trim().replace(/\/$/, "");
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+  }
+  return "http://localhost:3000";
 }
 
 function escapeHtml(str: string): string {
@@ -357,8 +366,9 @@ export async function sendPasswordResetEmail(params: {
   to: string;
   name: string;
   resetToken: string;
+  baseUrl?: string;
 }) {
-  const baseUrl = getAppBaseUrl();
+  const baseUrl = (params.baseUrl || getAppBaseUrl()).replace(/\/$/, "");
   const resetUrl = `${baseUrl}/reset-password?email=${encodeURIComponent(params.to)}&token=${encodeURIComponent(params.resetToken)}`;
   const text = `Hello ${params.name},\n\nReset your Digital Safe Work Permit password using the link below (expires in 30 minutes):\n${resetUrl}\n\nIf you did not request this, ignore this email.`;
   const html = `

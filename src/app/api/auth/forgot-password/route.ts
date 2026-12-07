@@ -41,10 +41,12 @@ export async function POST(req: Request) {
       },
     });
 
+    const reqOrigin = req.headers.get("origin") || undefined;
     await sendPasswordResetEmail({
       to: user.email,
       name: user.name,
       resetToken: rawToken,
+      baseUrl: process.env.APP_BASE_URL || reqOrigin,
     });
 
     await recordAuditLog({

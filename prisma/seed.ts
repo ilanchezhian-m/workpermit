@@ -23,7 +23,10 @@ async function main() {
             failedLogins: 0,
             lockedUntil: null,
           }
-        : {},
+        : {
+            failedLogins: 0,
+            lockedUntil: null,
+          },
     create: {
       name: "Rajesh Sharma (Admin)",
       email: "admin@hlmando.local",
@@ -32,6 +35,27 @@ async function main() {
       isActive: true,
       mobile: "9800000001",
       employeeId: "HLM-ADM-001",
+      mustChangePassword: false,
+    },
+  });
+
+  // 1b. Owner Admin Account (ilanchezhian27@gmail.com)
+  const ownerAdminHash = await bcrypt.hash("Praveen@24", 10);
+  await prisma.user.upsert({
+    where: { email: "ilanchezhian27@gmail.com" },
+    update: {
+      role: "ADMIN",
+      isActive: true,
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+    create: {
+      name: "Ilanchezhian (Admin)",
+      email: "ilanchezhian27@gmail.com",
+      passwordHash: ownerAdminHash,
+      role: "ADMIN",
+      isActive: true,
+      employeeId: "HLM-ADM-002",
       mustChangePassword: false,
     },
   });

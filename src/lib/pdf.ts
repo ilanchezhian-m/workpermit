@@ -52,7 +52,14 @@ export interface PermitForPdf {
 }
 
 function getVerifyUrl(permitNo: string): string {
-  const baseUrl = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+  const rawBase =
+    process.env.APP_BASE_URL?.trim() ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : "http://localhost:3000");
+  const baseUrl = rawBase.replace(/\/$/, "");
   return `${baseUrl}/verify/${encodeURIComponent(permitNo)}`;
 }
 
