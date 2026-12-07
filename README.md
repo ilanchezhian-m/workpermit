@@ -21,8 +21,9 @@ A production-ready, mobile-first web application digitizing the HL Mando & Anand
    ```bash
    cp .env.example .env
    ```
-3. **Initialize database & seed demo data:**
+3. **Initialize database & seed demo data (local SQLite):**
    ```bash
+   cp prisma/schema.sqlite.prisma prisma/schema.prisma
    npx prisma generate
    npx prisma db push
    npm run db:seed
@@ -39,7 +40,7 @@ All seeded accounts use password: **`Password@123`**
 
 | Role | Email(s) | Notes |
 |---|---|---|
-| **ADMIN** | `admin@hlmando.local` | Full admin console, user/manager management, reassign, reports, audit logs, backups |
+| **ADMIN** | `admin@hlmando.local` | Full admin console: Users & Managers CRUD (Create/Edit/Delete/Deactivate), reassign, reports, audit logs, backups |
 | **MANAGER** | `manager1@hlmando.local` .. `manager10@hlmando.local` | Exactly 10 managers; each sees only permits assigned to them |
 | **SAFETY (ESH)** | `safety1@hlmando.local` .. `safety3@hlmando.local` | Sees all permits; read-only while `PENDING_MANAGER`; final approval after manager |
 | **WORKER** | `worker1@anand.local` .. `worker15@anand.local` | Each assigned to one of the 10 managers |

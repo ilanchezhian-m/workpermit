@@ -15,6 +15,10 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Pencil,
+  Trash2,
+  X,
+  Search,
 } from "lucide-react";
 
 interface AdminUser {
@@ -109,6 +113,26 @@ export function AdminConsole({
   const [newEmployeeId, setNewEmployeeId] = useState("");
   const [newManagerId, setNewManagerId] = useState("");
 
+  // Users CRUD filter, Edit modal, Delete modal state
+  const [roleFilter, setRoleFilter] = useState<"ALL" | "MANAGER" | "WORKER" | "SAFETY" | "ADMIN">("ALL");
+  const [userSearch, setUserSearch] = useState("");
+  const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRole, setEditRole] = useState<"WORKER" | "MANAGER" | "SAFETY" | "ADMIN">("WORKER");
+  const [editMobile, setEditMobile] = useState("");
+  const [editEmployeeId, setEditEmployeeId] = useState("");
+  const [editManagerId, setEditManagerId] = useState("");
+  const [editIsActive, setEditIsActive] = useState(true);
+  const [editNewPassword, setEditNewPassword] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deletingUser, setDeletingUser] = useState<AdminUser | null>(null);
+  const [replacementManagerId, setReplacementManagerId] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [canDeactivateInstead, setCanDeactivateInstead] = useState(false);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   // Area form
   const [areaName, setAreaName] = useState("");
 
@@ -118,6 +142,108 @@ export function AdminConsole({
   const [reassignReason, setReassignReason] = useState("");
 
   const managers = users.filter((u) => u.role === "MANAGER" && u.isActive);
+  const allManagersCount = users.filter((u) => u.role === "MANAGER").length;
+
+  const filteredUsers = users.filter((u) => {
+    if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
+    if (userSearch.trim()) {
+      const q = userSearch.trim().toLowerCase();
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.employeeId || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const openEditModal = (u: AdminUser) => {
+    setError("");
+    setMsg("");
+    setEditingUser(u);
+    setEditName(u.name);
+    setEditEmail(u.email);
+    setEditRole(u.role);
+    setEditMobile(u.mobile || "");
+    setEditEmployeeId(u.employeeId || "");
+    setEditManagerId(u.managerId || "");
+    setEditIsActive(u.isActive);
+    setEditNewPassword("");
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setError("");
+    setMsg("");
+    setSavingEdit(true);
+    try {
+      const payload: Record<string, unknown> = {
+        name: editName,
+        email: editEmail,
+        role: editRole,
+        mobile: editMobile,
+        employeeId: editEmployeeId,
+        isActive: editIsActive,
+        managerId: editRole === "WORKER" ? editManagerId || null : null,
+      };
+      if (editNewPassword.trim()) {
+        payload.resetPassword = editNewPassword.trim();
+      }
+      const res = await fetch(`/api/admin/users/${editingUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Failed to update user.");
+        return;
+      }
+      setEditingUser(null);
+      setMsg(`Updated user ${data.user.name} (${data.user.email}).`);
+      await reloadUsers();
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const openDeleteModal = (u: AdminUser) => {
+    setError("");
+    setMsg("");
+    setDeleteError("");
+    setCanDeactivateInstead(false);
+    setReplacementManagerId("");
+    setDeletingUser(u);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingUser) return;
+    setDeleteError("");
+    setCanDeactivateInstead(false);
+    setDeletingBusy(true);
+    try {
+      const res = await fetch(`/api/admin/users/${deletingUser.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          replacementManagerId: replacementManagerId || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteError(data.error || "Could not delete user.");
+        if (data.canDeactivate) setCanDeactivateInstead(true);
+        return;
+      }
+      const deletedName = deletingUser.name;
+      setDeletingUser(null);
+      setMsg(`Deleted user ${deletedName}.`);
+      await reloadUsers();
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   const reloadUsers = async () => {
     const res = await fetch("/api/admin/users");
@@ -420,81 +546,386 @@ export function AdminConsole({
             </button>
           </form>
 
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { key: "ALL", label: `All (${users.length})` },
+                  { key: "MANAGER", label: `Managers (${allManagersCount})` },
+                  {
+                    key: "WORKER",
+                    label: `Workers (${users.filter((u) => u.role === "WORKER").length})`,
+                  },
+                  {
+                    key: "SAFETY",
+                    label: `Safety (${users.filter((u) => u.role === "SAFETY").length})`,
+                  },
+                  {
+                    key: "ADMIN",
+                    label: `Admin (${users.filter((u) => u.role === "ADMIN").length})`,
+                  },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setRoleFilter(f.key as typeof roleFilter)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                      roleFilter === f.key
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search name, email, ID..."
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  className="min-h-[38px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
                   <th className="px-3 py-2.5">Name / Email</th>
-                  <th className="px-3 py-2.5">Role</th>
+                  <th className="px-3 py-2.5">Role &amp; ID</th>
                   <th className="px-3 py-2.5">Assigned Manager</th>
                   <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5">Actions</th>
+                  <th className="px-3 py-2.5">Actions (CRUD)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="px-3 py-2.5">
-                      <div className="font-bold text-slate-900">{u.name}</div>
-                      <div className="text-slate-500">{u.email}</div>
-                    </td>
-                    <td className="px-3 py-2.5 font-semibold">{u.role}</td>
-                    <td className="px-3 py-2.5">
-                      {u.role === "WORKER" ? (
-                        <select
-                          value={u.managerId || ""}
-                          onChange={(e) =>
-                            handleUpdateUser(u.id, {
-                              managerId: e.target.value || null,
-                            })
-                          }
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                        >
-                          <option value="">Unassigned</option>
-                          {managers.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        "-"
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          u.isActive
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {u.isActive ? "Active" : "Deactivated"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateUser(u.id, { isActive: !u.isActive })}
-                        className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-100"
-                      >
-                        {u.isActive ? "Deactivate" : "Activate"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateUser(u.id, { resetPassword: "TempReset@123" })
-                        }
-                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
-                      >
-                        Reset Password
-                      </button>
+                {filteredUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                      No matching users found.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td className="px-3 py-2.5">
+                        <div className="font-bold text-slate-900">{u.name}</div>
+                        <div className="text-slate-500">{u.email}</div>
+                        {u.mobile && (
+                          <div className="text-[11px] text-slate-400">{u.mobile}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-slate-900">{u.role}</div>
+                        {u.employeeId && (
+                          <div className="text-[11px] text-slate-500">{u.employeeId}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {u.role === "WORKER" ? (
+                          <select
+                            value={u.managerId || ""}
+                            onChange={(e) =>
+                              handleUpdateUser(u.id, {
+                                managerId: e.target.value || null,
+                              })
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value="">Unassigned</option>
+                            {managers.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          "-"
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            u.isActive
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {u.isActive ? "Active" : "Deactivated"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            className="inline-flex items-center gap-1 rounded border border-blue-300 bg-blue-50 px-2.5 py-1 font-semibold text-blue-900 hover:bg-blue-100"
+                          >
+                            <Pencil className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateUser(u.id, { isActive: !u.isActive })}
+                            className="rounded border border-slate-300 px-2.5 py-1 font-semibold hover:bg-slate-100"
+                          >
+                            {u.isActive ? "Deactivate" : "Activate"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateUser(u.id, { resetPassword: "TempReset@123" })
+                            }
+                            className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            Reset Pw
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDeleteModal(u)}
+                            className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2.5 py-1 font-semibold text-red-800 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
+
+          {/* Edit User Modal */}
+          {editingUser && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+              <form
+                onSubmit={handleSaveEdit}
+                className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <h3 className="text-base font-bold text-slate-900">
+                    Edit User: {editingUser.name}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Email *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Role
+                    </label>
+                    <select
+                      value={editRole}
+                      onChange={(e) => setEditRole(e.target.value as typeof editRole)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                    >
+                      <option value="WORKER">WORKER</option>
+                      <option value="MANAGER">MANAGER (max 10)</option>
+                      <option value="SAFETY">SAFETY (ESH)</option>
+                      <option value="ADMIN">ADMIN</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Employee ID
+                    </label>
+                    <input
+                      type="text"
+                      value={editEmployeeId}
+                      onChange={(e) => setEditEmployeeId(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Mobile
+                    </label>
+                    <input
+                      type="text"
+                      value={editMobile}
+                      onChange={(e) => setEditMobile(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                  {editRole === "WORKER" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Assigned Manager
+                      </label>
+                      <select
+                        value={editManagerId}
+                        onChange={(e) => setEditManagerId(e.target.value)}
+                        className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                      >
+                        <option value="">Unassigned</option>
+                        {managers.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      New Password (optional — leave blank to keep current)
+                    </label>
+                    <input
+                      type="text"
+                      value={editNewPassword}
+                      onChange={(e) => setEditNewPassword(e.target.value)}
+                      placeholder="Leave blank to keep existing password"
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={editIsActive}
+                      onChange={(e) => setEditIsActive(e.target.checked)}
+                      className="h-4 w-4 accent-slate-900"
+                    />
+                    Account Active
+                  </label>
+                </div>
+
+                <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser(null)}
+                    className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="min-h-[40px] rounded-lg bg-slate-900 px-5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    {savingEdit ? "Saving..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Delete User / Manager Confirmation Modal */}
+          {deletingUser && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+              <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <h3 className="text-base font-bold text-red-800">
+                    Delete {deletingUser.role}: {deletingUser.name}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setDeletingUser(null)}
+                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <p className="text-xs text-slate-600">
+                  Are you sure you want to permanently delete{" "}
+                  <strong>{deletingUser.email}</strong>?
+                </p>
+
+                {deletingUser.role === "MANAGER" && (
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Transfer assigned workers &amp; permits to (optional):
+                    </label>
+                    <select
+                      value={replacementManagerId}
+                      onChange={(e) => setReplacementManagerId(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                    >
+                      <option value="">-- Unassign workers (no permit transfer) --</option>
+                      {managers
+                        .filter((m) => m.id !== deletingUser.id)
+                        .map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                {deleteError && (
+                  <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+                    <p>{deleteError}</p>
+                    {canDeactivateInstead && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await handleUpdateUser(deletingUser.id, { isActive: false });
+                          setDeletingUser(null);
+                        }}
+                        className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+                      >
+                        Deactivate Account Instead
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setDeletingUser(null)}
+                    className="min-h-[40px] rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingBusy}
+                    onClick={handleConfirmDelete}
+                    className="min-h-[40px] rounded-lg bg-red-700 px-5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+                  >
+                    {deletingBusy ? "Deleting..." : "Confirm Delete"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

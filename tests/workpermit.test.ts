@@ -20,7 +20,11 @@ import { GET as getPermitRoute, PATCH as patchPermitRoute } from "@/app/api/perm
 import { GET as listPermitsRoute, POST as createPermitRoute } from "@/app/api/permits/route";
 import { POST as decisionRoute } from "@/app/api/permits/[id]/decision/route";
 import { POST as loginRoute } from "@/app/api/auth/login/route";
-import { GET as adminUsersRoute } from "@/app/api/admin/users/route";
+import { GET as adminUsersRoute, POST as createAdminUserRoute } from "@/app/api/admin/users/route";
+import {
+  PATCH as updateAdminUserRoute,
+  DELETE as deleteAdminUserRoute,
+} from "@/app/api/admin/users/[id]/route";
 import { GET as publicVerifyRoute } from "@/app/api/verify/[permitNo]/route";
 
 describe("Digital Safe Work Permit System - Security, Workflow & Validation", () => {
@@ -553,6 +557,110 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
       // Run maintenance tick safely
       const tick = await runMaintenanceTick();
       expect(typeof tick.expiredCount).toBe("number");
+    });
+  });
+
+  describe("4. Admin Users & Managers CRUD", () => {
+    it("creates, edits, and deletes users and old managers safely", async () => {
+      // 1. Create a worker via Admin POST API
+      const createRes = await createAdminUserRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+          method: "POST",
+          body: {
+            name: "CRUD Temp Worker",
+            email: "crud-worker@anand.local",
+            password: "TempPass@123",
+            role: "WORKER",
+            mobile: "9999900001",
+            employeeId: "AND-999",
+            managerId: managerAId,
+          },
+        })
+      );
+      expect(createRes.status).toBe(201);
+      const createdJson = await createRes.json();
+      const tempWorkerId = createdJson.user.id as string;
+
+      // 2. Edit user details via Admin PATCH API
+      const editRes = await updateAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${tempWorkerId}`, cookieAdmin, {
+          method: "PATCH",
+          body: {
+            name: "CRUD Edited Worker",
+            email: "crud-worker-edited@anand.local",
+            mobile: "9999900002",
+            employeeId: "AND-998",
+            isActive: true,
+          },
+        }),
+        { params: Promise.resolve({ id: tempWorkerId }) }
+      );
+      expect(editRes.status).toBe(200);
+      const editedJson = await editRes.json();
+      expect(editedJson.user.name).toBe("CRUD Edited Worker");
+      expect(editedJson.user.email).toBe("crud-worker-edited@anand.local");
+
+      // 3. Delete worker via Admin DELETE API
+      const delWorkerRes = await deleteAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${tempWorkerId}`, cookieAdmin, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: tempWorkerId }) }
+      );
+      expect(delWorkerRes.status).toBe(200);
+      const deletedLookup = await prisma.user.findUnique({ where: { id: tempWorkerId } });
+      expect(deletedLookup).toBeNull();
+
+      // 4. Create an old manager, edit them, then delete them via Admin CRUD APIs
+      const hash = await bcrypt.hash(testPassword, 10);
+      const oldManager = await prisma.user.create({
+        data: {
+          name: "Old Manager To Remove",
+          email: `old-mgr-${Date.now()}@hlmando.local`,
+          passwordHash: hash,
+          role: "MANAGER",
+          isActive: false,
+          mustChangePassword: false,
+        },
+      });
+
+      const editMgrRes = await updateAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${oldManager.id}`, cookieAdmin, {
+          method: "PATCH",
+          body: { name: "Old Manager Edited", employeeId: "HLM-OLD-01" },
+        }),
+        { params: Promise.resolve({ id: oldManager.id }) }
+      );
+      expect(editMgrRes.status).toBe(200);
+      expect((await editMgrRes.json()).user.name).toBe("Old Manager Edited");
+
+      const delMgrRes = await deleteAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${oldManager.id}`, cookieAdmin, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: oldManager.id }) }
+      );
+      expect(delMgrRes.status).toBe(200);
+      expect(await prisma.user.findUnique({ where: { id: oldManager.id } })).toBeNull();
+
+      // 5. Self-delete is blocked (400) and deleting manager with signed approvals returns 409
+      const selfDelRes = await deleteAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${adminId}`, cookieAdmin, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: adminId }) }
+      );
+      expect(selfDelRes.status).toBe(400);
+
+      const activeHistDelRes = await deleteAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${managerAId}`, cookieAdmin, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: managerAId }) }
+      );
+      expect(activeHistDelRes.status).toBe(409);
+      const histJson = await activeHistDelRes.json();
+      expect(histJson.canDeactivate).toBe(true);
     });
   });
 });

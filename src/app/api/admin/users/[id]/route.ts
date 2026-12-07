@@ -1,10 +1,17 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser, jsonError } from "@/lib/api-helpers";
 import { updateUserSchema } from "@/lib/validation";
 import { hashPassword, revokeAllUserSessions } from "@/lib/auth";
 import { PERMIT_CONFIG } from "@/lib/permit-config";
 import { getClientIp, recordAuditLog } from "@/lib/audit";
+
+const deleteUserBodySchema = z
+  .object({
+    replacementManagerId: z.string().trim().optional().nullable(),
+  })
+  .optional();
 
 export async function PATCH(
   req: Request,
@@ -27,6 +34,22 @@ export async function PATCH(
   const targetRole = data.role ?? target.role;
   const targetActive = data.isActive ?? target.isActive;
 
+  if (target.id === auth.user.id) {
+    if (data.isActive === false) {
+      return jsonError("You cannot deactivate your own admin account.", 400);
+    }
+    if (data.role && data.role !== "ADMIN") {
+      return jsonError("You cannot remove your own ADMIN role.", 400);
+    }
+  }
+
+  if (data.email && data.email !== target.email) {
+    const conflict = await prisma.user.findUnique({ where: { email: data.email } });
+    if (conflict && conflict.id !== target.id) {
+      return jsonError("Another user already uses this email address.", 409);
+    }
+  }
+
   if (
     targetRole === "MANAGER" &&
     targetActive &&
@@ -43,13 +66,25 @@ export async function PATCH(
     }
   }
 
+  if (targetRole === "WORKER" && data.managerId) {
+    const mgr = await prisma.user.findUnique({ where: { id: data.managerId } });
+    if (!mgr || mgr.role !== "MANAGER" || !mgr.isActive) {
+      return jsonError("Assigned manager is invalid or inactive.", 400);
+    }
+  }
+
   const updatePayload: Record<string, unknown> = {};
   if (data.name !== undefined) updatePayload.name = data.name;
+  if (data.email !== undefined) updatePayload.email = data.email;
   if (data.role !== undefined) updatePayload.role = data.role;
   if (data.isActive !== undefined) updatePayload.isActive = data.isActive;
-  if (data.mobile !== undefined) updatePayload.mobile = data.mobile;
-  if (data.employeeId !== undefined) updatePayload.employeeId = data.employeeId;
-  if (data.managerId !== undefined) updatePayload.managerId = data.managerId;
+  if (data.mobile !== undefined) updatePayload.mobile = data.mobile || null;
+  if (data.employeeId !== undefined) updatePayload.employeeId = data.employeeId || null;
+  if (targetRole !== "WORKER") {
+    updatePayload.managerId = null;
+  } else if (data.managerId !== undefined) {
+    updatePayload.managerId = data.managerId || null;
+  }
   if (data.resetPassword) {
     updatePayload.passwordHash = await hashPassword(data.resetPassword);
     updatePayload.mustChangePassword = true;
@@ -70,10 +105,16 @@ export async function PATCH(
       employeeId: true,
       managerId: true,
       mustChangePassword: true,
+      manager: { select: { id: true, name: true } },
     },
   });
 
-  if (data.isActive === false || data.resetPassword) {
+  if (
+    data.isActive === false ||
+    data.resetPassword ||
+    (data.role && data.role !== target.role) ||
+    (data.email && data.email !== target.email)
+  ) {
     await revokeAllUserSessions(target.id);
   }
 
@@ -88,4 +129,105 @@ export async function PATCH(
   });
 
   return NextResponse.json({ user: updated });
+}
+
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiUser(req, ["ADMIN"]);
+  if ("response" in auth) return auth.response;
+
+  const { id } = await context.params;
+  if (id === auth.user.id) {
+    return jsonError("You cannot delete your own admin account.", 400);
+  }
+
+  const target = await prisma.user.findUnique({ where: { id } });
+  if (!target) return jsonError("User not found.", 404);
+
+  const rawBody = await req.json().catch(() => undefined);
+  const parsedBody = deleteUserBodySchema.safeParse(rawBody);
+  const replacementManagerId = parsedBody.success
+    ? parsedBody.data?.replacementManagerId || null
+    : null;
+
+  if (replacementManagerId) {
+    if (replacementManagerId === target.id) {
+      return jsonError("Replacement manager must be a different manager.", 400);
+    }
+    const replacement = await prisma.user.findUnique({
+      where: { id: replacementManagerId },
+    });
+    if (!replacement || replacement.role !== "MANAGER" || !replacement.isActive) {
+      return jsonError("Replacement manager must be an active MANAGER.", 400);
+    }
+  }
+
+  const [createdCount, assignedCount, approvalCount, extensionCount] =
+    await Promise.all([
+      prisma.permit.count({ where: { createdById: target.id } }),
+      prisma.permit.count({ where: { assignedManagerId: target.id } }),
+      prisma.approval.count({ where: { userId: target.id } }),
+      prisma.extension.count({ where: { requestedById: target.id } }),
+    ]);
+
+  if (createdCount > 0 || approvalCount > 0 || extensionCount > 0) {
+    return jsonError(
+      `Cannot permanently delete ${target.name} because they have historical records (${createdCount} created permits, ${approvalCount} signed approvals, ${extensionCount} extensions) needed for safety audit compliance. Deactivate the account instead.`,
+      409,
+      { canDeactivate: true, createdCount, assignedCount, approvalCount, extensionCount }
+    );
+  }
+
+  if (assignedCount > 0 && !replacementManagerId) {
+    return jsonError(
+      `${target.name} currently has ${assignedCount} assigned permit(s). Select a replacement manager to transfer them before deleting.`,
+      409,
+      { requiresReplacementManager: true, assignedCount }
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    // Reassign or unassign workers reporting to this user
+    await tx.user.updateMany({
+      where: { managerId: target.id },
+      data: { managerId: replacementManagerId },
+    });
+
+    // Transfer assigned permits to replacement manager if provided
+    if (assignedCount > 0 && replacementManagerId) {
+      await tx.permit.updateMany({
+        where: { assignedManagerId: target.id },
+        data: { assignedManagerId: replacementManagerId },
+      });
+    }
+
+    // Preserve audit logs by detaching userId before deleting user
+    await tx.auditLog.updateMany({
+      where: { userId: target.id },
+      data: { userId: null },
+    });
+
+    await tx.user.delete({ where: { id: target.id } });
+  });
+
+  await recordAuditLog({
+    userId: auth.user.id,
+    action: "ADMIN_USER_DELETED",
+    details: {
+      deletedUserId: target.id,
+      deletedEmail: target.email,
+      deletedRole: target.role,
+      replacementManagerId,
+      transferredAssignedPermits: assignedCount,
+    },
+    ip: getClientIp(req),
+  });
+
+  return NextResponse.json({
+    ok: true,
+    deletedId: target.id,
+    transferredAssignedPermits: assignedCount,
+  });
 }

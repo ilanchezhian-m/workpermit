@@ -60,7 +60,8 @@ export const createUserSchema = z.object({
 });
 
 export const updateUserSchema = z.object({
-  name: z.string().trim().min(2).max(120).optional(),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(120).optional(),
+  email: z.string().trim().email("Valid email is required").toLowerCase().optional(),
   role: z.enum(ROLES).optional(),
   isActive: z.boolean().optional(),
   mobile: z.string().trim().max(20).optional().nullable(),
