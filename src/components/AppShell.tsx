@@ -104,11 +104,11 @@ export function AppShell({
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-slate-900 text-white shadow-sm">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
           <Link href={homeHref} className="flex items-center gap-3">
-            <div className="rounded-md bg-white px-2 py-1 shadow-sm">
+            <div className="rounded-md bg-white px-2.5 py-1.5 shadow-sm">
               <img
-                src="/hl-mando-logo.jpg"
+                src="/hl-mando-logo.png"
                 alt="HL Mando"
-                className="h-6 w-auto object-contain"
+                className="h-7 w-auto object-contain sm:h-8"
               />
             </div>
             <div>

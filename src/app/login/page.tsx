@@ -144,9 +144,9 @@ function LoginForm() {
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-md sm:p-8">
         <div className="mb-6 text-center">
           <img
-            src="/hl-mando-logo.jpg"
+            src="/hl-mando-logo.png"
             alt="HL Mando"
-            className="mx-auto mb-3 h-14 w-auto object-contain"
+            className="mx-auto mb-4 h-12 w-auto max-w-[260px] object-contain sm:h-14"
           />
           <h1 className="mt-1 text-2xl font-bold text-slate-900">
             Digital Safe Work Permit
