@@ -220,7 +220,7 @@ function LoginForm() {
                   spellCheck={false}
                   value={loginId}
                   onChange={(e) => setLoginId(e.target.value)}
-                  placeholder="e.g. AnanyaMenon or your@email.com"
+                  placeholder="e.g. username or your@email.com"
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
@@ -300,10 +300,10 @@ function LoginForm() {
         <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
           <div className="font-semibold text-slate-800">Demo Seed Logins (Password@123):</div>
           <div className="mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-            <span>Worker: AnandContractorWorker1</span>
+            <span>Worker: RahulSharma</span>
             <span>Common Mgr: Manager</span>
-            <span>Manager 1: ArunKumar</span>
-            <span>Safety: AnanyaMenon</span>
+            <span>Manager: PriyaVerma</span>
+            <span>Safety: KiranNair</span>
           </div>
         </div>
       </div>

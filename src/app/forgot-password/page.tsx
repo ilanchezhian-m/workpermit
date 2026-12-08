@@ -66,7 +66,7 @@ export default function ForgotPasswordPage() {
             required
             value={loginIdOrEmail}
             onChange={(e) => setLoginIdOrEmail(e.target.value)}
-            placeholder="Login ID (e.g. AnanyaMenon) or email"
+            placeholder="e.g. username or your@email.com"
             className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
           />
           <button
