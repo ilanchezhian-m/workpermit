@@ -1,64 +1,126 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { MAX_MANAGERS } from "../src/lib/permit-config";
+import {
+  generateBaseLoginId,
+  normalizeLoginIdForLookup,
+  resolveUniqueLoginIdFromSet,
+} from "../src/lib/login-id";
 
 const prisma = new PrismaClient();
+
+async function ensureSeedUser(params: {
+  name: string;
+  passwordHash: string;
+  role: "ADMIN" | "MANAGER" | "SAFETY" | "WORKER";
+  email?: string | null;
+  mobile?: string | null;
+  employeeId?: string | null;
+  managerId?: string | null;
+  mustChangePassword?: boolean;
+  takenLoginIds: Set<string>;
+  forceUpdateRoleActive?: boolean;
+}) {
+  const baseLoginId = generateBaseLoginId(params.name);
+  const baseLower = normalizeLoginIdForLookup(baseLoginId);
+
+  const existing = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { loginIdLower: baseLower },
+        ...(params.email ? [{ email: params.email }] : []),
+        ...(params.employeeId ? [{ employeeId: params.employeeId }] : []),
+      ],
+    },
+  });
+
+  if (existing) {
+    params.takenLoginIds.add(existing.loginIdLower);
+    if (params.forceUpdateRoleActive) {
+      return prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          role: params.role,
+          isActive: true,
+          failedLogins: 0,
+          lockedUntil: null,
+        },
+      });
+    }
+    return existing;
+  }
+
+  const loginId = resolveUniqueLoginIdFromSet(baseLoginId, params.takenLoginIds);
+  const loginIdLower = normalizeLoginIdForLookup(loginId);
+  params.takenLoginIds.add(loginIdLower);
+
+  return prisma.user.create({
+    data: {
+      name: params.name,
+      loginId,
+      loginIdLower,
+      email: params.email ?? null,
+      passwordHash: params.passwordHash,
+      role: params.role,
+      isActive: true,
+      mobile: params.mobile ?? null,
+      employeeId: params.employeeId ?? null,
+      managerId: params.managerId ?? null,
+      mustChangePassword: params.mustChangePassword ?? false,
+    },
+  });
+}
 
 async function main() {
   console.log("Seeding Digital Safe Work Permit System...");
 
   const demoPasswordHash = await bcrypt.hash("Password@123", 10);
 
-  // 1. Revoke admin access for legacy demo admin@hlmando.local if present
+  // 1. Revoke admin access & clear any legacy .local placeholder emails
   await prisma.user.updateMany({
     where: { email: "admin@hlmando.local" },
     data: {
       role: "WORKER",
       isActive: false,
+      email: null,
     },
   });
+  await prisma.user.updateMany({
+    where: { email: { endsWith: ".local" } },
+    data: { email: null },
+  });
+
+  const existingUsers = await prisma.user.findMany({
+    select: { loginIdLower: true },
+  });
+  const takenLoginIds = new Set<string>(existingUsers.map((u) => u.loginIdLower));
 
   // 1b. Owner Admin Account (ilanchezhian27@gmail.com)
   const ownerAdminHash = await bcrypt.hash("Praveen@24", 10);
-  const admin = await prisma.user.upsert({
-    where: { email: "ilanchezhian27@gmail.com" },
-    update: {
-      role: "ADMIN",
-      isActive: true,
-      failedLogins: 0,
-      lockedUntil: null,
-    },
-    create: {
-      name: "Ilanchezhian (Admin)",
-      email: "ilanchezhian27@gmail.com",
-      passwordHash: ownerAdminHash,
-      role: "ADMIN",
-      isActive: true,
-      employeeId: "HLM-ADM-002",
-      mustChangePassword: false,
-    },
+  const admin = await ensureSeedUser({
+    name: "Ilanchezhian (Admin)",
+    email: "ilanchezhian27@gmail.com",
+    passwordHash: ownerAdminHash,
+    role: "ADMIN",
+    employeeId: "HLM-ADM-002",
+    mustChangePassword: false,
+    takenLoginIds,
+    forceUpdateRoleActive: true,
   });
 
   // 1c. Additional Admin Account (praveenjk241999@gmail.com)
-  await prisma.user.upsert({
-    where: { email: "praveenjk241999@gmail.com" },
-    update: {
-      role: "ADMIN",
-      isActive: true,
-      failedLogins: 0,
-      lockedUntil: null,
-    },
-    create: {
-      name: "Praveen (Admin)",
-      email: "praveenjk241999@gmail.com",
-      passwordHash: ownerAdminHash,
-      role: "ADMIN",
-      isActive: true,
-      employeeId: "HLM-ADM-003",
-      mustChangePassword: false,
-    },
+  await ensureSeedUser({
+    name: "Praveen (Admin)",
+    email: "praveenjk241999@gmail.com",
+    passwordHash: ownerAdminHash,
+    role: "ADMIN",
+    employeeId: "HLM-ADM-003",
+    mustChangePassword: false,
+    takenLoginIds,
+    forceUpdateRoleActive: true,
   });
 
-  // 2. Exactly 10 Managers
+  // 2. Initial Sample Managers (system supports up to MAX_MANAGERS = 50)
   const managerNames = [
     "Arun Kumar (Assembly HOD)",
     "Vikram Patel (Maintenance HOD)",
@@ -73,71 +135,61 @@ async function main() {
   ];
 
   const managers = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < managerNames.length; i++) {
     const idx = i + 1;
-    const mgr = await prisma.user.upsert({
-      where: { email: `manager${idx}@hlmando.local` },
-      update: {},
-      create: {
-        name: managerNames[i],
-        email: `manager${idx}@hlmando.local`,
-        passwordHash: demoPasswordHash,
-        role: "MANAGER",
-        isActive: true,
-        mobile: `98000001${String(idx).padStart(2, "0")}`,
-        employeeId: `HLM-MGR-${String(idx).padStart(3, "0")}`,
-        mustChangePassword: false,
-      },
+    const mgr = await ensureSeedUser({
+      name: managerNames[i],
+      email: null,
+      passwordHash: demoPasswordHash,
+      role: "MANAGER",
+      mobile: `98000001${String(idx).padStart(2, "0")}`,
+      employeeId: `HLM-MGR-${String(idx).padStart(3, "0")}`,
+      mustChangePassword: false,
+      takenLoginIds,
     });
     managers.push(mgr);
   }
 
-  // 3. 3 Safety (ESH) Engineers
+  // 3. Safety Employees (ESH)
   const safetyNames = [
     "Ananya Menon (ESH Lead)",
     "Rohan Deshpande (Safety Officer)",
     "Kavita Singh (Environment & Safety)",
+    "Deepa Krishnan (Safety Officer)",
+    "Arvind Swaminathan (ESH Inspector)",
   ];
 
   const safetyUsers = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < safetyNames.length; i++) {
     const idx = i + 1;
-    const s = await prisma.user.upsert({
-      where: { email: `safety${idx}@hlmando.local` },
-      update: {},
-      create: {
-        name: safetyNames[i],
-        email: `safety${idx}@hlmando.local`,
-        passwordHash: demoPasswordHash,
-        role: "SAFETY",
-        isActive: true,
-        mobile: `98000002${String(idx).padStart(2, "0")}`,
-        employeeId: `HLM-ESH-${String(idx).padStart(3, "0")}`,
-        mustChangePassword: false,
-      },
+    const s = await ensureSeedUser({
+      name: safetyNames[i],
+      email: null,
+      passwordHash: demoPasswordHash,
+      role: "SAFETY",
+      mobile: `98000002${String(idx).padStart(2, "0")}`,
+      employeeId: `HLM-ESH-${String(idx).padStart(3, "0")}`,
+      mustChangePassword: false,
+      takenLoginIds,
     });
     safetyUsers.push(s);
   }
 
-  // 4. 15 Workers (Contractor: Anand), each assigned to one of the 10 managers
+  // 4. 15 Workers (Contractor: Anand), distributed across the seeded managers
   const workers = [];
   for (let i = 0; i < 15; i++) {
     const idx = i + 1;
     const assignedManager = managers[i % managers.length];
-    const w = await prisma.user.upsert({
-      where: { email: `worker${idx}@anand.local` },
-      update: {},
-      create: {
-        name: `Anand Contractor Worker ${idx}`,
-        email: `worker${idx}@anand.local`,
-        passwordHash: demoPasswordHash,
-        role: "WORKER",
-        isActive: true,
-        mobile: `98000003${String(idx).padStart(2, "0")}`,
-        employeeId: `AND-WRK-${String(idx).padStart(3, "0")}`,
-        managerId: assignedManager.id,
-        mustChangePassword: false,
-      },
+    const w = await ensureSeedUser({
+      name: `Anand Contractor Worker ${idx}`,
+      email: null,
+      passwordHash: demoPasswordHash,
+      role: "WORKER",
+      mobile: `98000003${String(idx).padStart(2, "0")}`,
+      employeeId: `AND-WRK-${String(idx).padStart(3, "0")}`,
+      managerId: assignedManager.id,
+      mustChangePassword: false,
+      takenLoginIds,
     });
     workers.push(w);
   }
@@ -171,11 +223,37 @@ async function main() {
         key: "common_manager_auth",
         value: JSON.stringify({
           enabled: true,
-          email: "manager@hlmando.local",
+          loginId: "Manager",
           passwordHash: demoPasswordHash,
         }),
       },
     });
+  } else {
+    try {
+      const parsed = JSON.parse(existingCommonMgr.value) as {
+        enabled?: boolean;
+        loginId?: string;
+        email?: string;
+        passwordHash?: string;
+      };
+      if (!parsed.loginId || parsed.email?.endsWith(".local")) {
+        await prisma.systemSetting.update({
+          where: { key: "common_manager_auth" },
+          data: {
+            value: JSON.stringify({
+              enabled: parsed.enabled ?? true,
+              loginId:
+                parsed.loginId && !parsed.loginId.endsWith(".local")
+                  ? parsed.loginId
+                  : "Manager",
+              passwordHash: parsed.passwordHash || demoPasswordHash,
+            }),
+          },
+        });
+      }
+    } catch {
+      // ignore invalid JSON
+    }
   }
 
   // 6. Seed Sample Permits if none exist
@@ -545,10 +623,11 @@ async function main() {
   }
 
   console.log("Seed completed successfully!");
-  console.log("Demo credentials (Password@123):");
-  console.log("  MANAGER: manager1@hlmando.local .. manager10@hlmando.local (or Common: manager@hlmando.local)");
-  console.log("  SAFETY:  safety1@hlmando.local .. safety3@hlmando.local");
-  console.log("  WORKER:  worker1@anand.local .. worker15@anand.local");
+  console.log(`Manager limit configured: MAX_MANAGERS = ${MAX_MANAGERS}`);
+  console.log("Demo Login IDs (Password@123):");
+  console.log("  MANAGER: ArunKumar .. NitinDeshmukh (or Common: Manager)");
+  console.log("  SAFETY:  AnanyaMenon, RohanDeshpande, KavitaSingh, DeepaKrishnan, ArvindSwaminathan");
+  console.log("  WORKER:  AnandContractorWorker1 .. AnandContractorWorker15");
 }
 
 main()

@@ -11,6 +11,8 @@ import {
   processPermitDecision,
   closeoutPermitWorkflow,
 } from "@/lib/permit-service";
+import { MAX_MANAGERS } from "@/lib/permit-config";
+import { generateBaseLoginId } from "@/lib/login-id";
 import { runMaintenanceTick } from "@/lib/scheduler";
 import { generatePermitPdf, generateDailySummaryPdf } from "@/lib/pdf";
 import { buildFullBackupPayload, runDailyBackupJob } from "@/lib/backup";
@@ -75,14 +77,18 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
     const hash = await bcrypt.hash(testPassword, 10);
 
     const createTestUser = async (
-      email: string,
+      loginId: string,
       name: string,
       role: string,
-      managerId?: string
+      managerId?: string,
+      email?: string | null
     ) => {
+      const loginIdLower = loginId.trim().toLowerCase();
       return prisma.user.upsert({
-        where: { email },
+        where: { loginIdLower },
         update: {
+          loginId,
+          email: email ?? null,
           passwordHash: hash,
           isActive: true,
           mustChangePassword: false,
@@ -91,7 +97,9 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
           managerId: managerId ?? null,
         },
         create: {
-          email,
+          loginId,
+          loginIdLower,
+          email: email ?? null,
           name,
           passwordHash: hash,
           role,
@@ -102,18 +110,19 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
       });
     };
 
-    const admin = await createTestUser("test-admin@hlmando.local", "Test Admin", "ADMIN");
-    const mgrA = await createTestUser("test-mgr-a@hlmando.local", "Test Manager A", "MANAGER");
-    const mgrB = await createTestUser("test-mgr-b@hlmando.local", "Test Manager B", "MANAGER");
-    const safety = await createTestUser("test-safety@hlmando.local", "Test Safety ESH", "SAFETY");
+    const ts = Date.now();
+    const admin = await createTestUser(`TestAdmin${ts}`, "Test Admin", "ADMIN");
+    const mgrA = await createTestUser(`TestManagerA${ts}`, "Test Manager A", "MANAGER");
+    const mgrB = await createTestUser(`TestManagerB${ts}`, "Test Manager B", "MANAGER");
+    const safety = await createTestUser(`TestSafetyESH${ts}`, "Test Safety ESH", "SAFETY");
     const wrkA = await createTestUser(
-      "test-worker-a@anand.local",
+      `TestWorkerA${ts}`,
       "Test Worker A",
       "WORKER",
       mgrA.id
     );
     const wrkB = await createTestUser(
-      "test-worker-b@anand.local",
+      `TestWorkerB${ts}`,
       "Test Worker B",
       "WORKER",
       mgrB.id
@@ -528,13 +537,16 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
     });
 
     it("locks account after 5 failed login attempts and backups exclude passwordHash", async () => {
+      const workerBRecord = await prisma.user.findUnique({ where: { id: workerBId } });
+      expect(workerBRecord).not.toBeNull();
+
       for (let i = 0; i < 5; i++) {
         const res = await loginRoute(
           new Request("http://localhost/api/auth/login", {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-forwarded-for": `10.0.0.${i}` },
             body: JSON.stringify({
-              email: "test-worker-b@anand.local",
+              loginId: workerBRecord!.loginId,
               password: "WrongPassword99",
             }),
           })
@@ -547,7 +559,7 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
           method: "POST",
           headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.99" },
           body: JSON.stringify({
-            email: "test-worker-b@anand.local",
+            loginId: workerBRecord!.loginId,
             password: testPassword,
           }),
         })
@@ -568,7 +580,185 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
     });
   });
 
-  describe("4. Admin Users & Managers CRUD", () => {
+  describe("4. Admin Users, Login ID Generation, Optional Email & Manager Limit (50)", () => {
+    it("generates name-based loginId stripping brackets/special chars and enforces case-insensitive uniqueness", () => {
+      expect(generateBaseLoginId("Ananya Menon")).toBe("AnanyaMenon");
+      expect(generateBaseLoginId("Ananya Menon (ESH Lead)")).toBe("AnanyaMenon");
+      expect(generateBaseLoginId("Dr. R. K. Nair [Plant HOD]")).toBe("DrRKNair");
+    });
+
+    it("supports case-insensitive loginId with spaces, collision suffixing, optional email, and editing loginId", async () => {
+      const uniqueName = `Ananya TestUser${Date.now()}`;
+      const expectedBase = generateBaseLoginId(uniqueName);
+
+      // Create user without email -> auto-generates loginId
+      const c1Res = await createAdminUserRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+          method: "POST",
+          body: {
+            name: `${uniqueName} (ESH Lead)`,
+            password: "TempPass@123",
+            role: "WORKER",
+            email: "",
+            managerId: managerAId,
+          },
+        })
+      );
+      expect(c1Res.status).toBe(201);
+      const c1 = (await c1Res.json()).user;
+      expect(c1.loginId).toBe(expectedBase);
+      expect(c1.email).toBeNull();
+
+      // Creating a second user with same name auto-appends "2"
+      const c2Res = await createAdminUserRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+          method: "POST",
+          body: {
+            name: uniqueName,
+            password: "TempPass@123",
+            role: "WORKER",
+            managerId: managerAId,
+          },
+        })
+      );
+      expect(c2Res.status).toBe(201);
+      const c2 = (await c2Res.json()).user;
+      expect(c2.loginId).toBe(`${expectedBase}2`);
+
+      // Case-insensitive collision is rejected when explicitly specifying loginId
+      const dupRes = await createAdminUserRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+          method: "POST",
+          body: {
+            name: "Duplicate Case Test",
+            loginId: expectedBase.toLowerCase(),
+            password: "TempPass@123",
+            role: "WORKER",
+          },
+        })
+      );
+      expect(dupRes.status).toBe(409);
+
+      // Invalid email format when entered is rejected
+      const badEmailRes = await createAdminUserRoute(
+        makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+          method: "POST",
+          body: {
+            name: "Bad Email User",
+            password: "TempPass@123",
+            role: "WORKER",
+            email: "not-an-email",
+          },
+        })
+      );
+      expect(badEmailRes.status).toBe(400);
+
+      // Case-insensitive login & whitespace trimming works and returns preserved loginId
+      for (const variant of [
+        expectedBase,
+        expectedBase.toLowerCase(),
+        `  ${expectedBase.toUpperCase()}  `,
+      ]) {
+        const loginRes = await loginRoute(
+          new Request("http://localhost/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-forwarded-for": `10.9.9.${Math.random()}` },
+            body: JSON.stringify({ loginId: variant, password: "TempPass@123" }),
+          })
+        );
+        expect(loginRes.status).toBe(200);
+        const loginJson = await loginRes.json();
+        expect(loginJson.user.loginId).toBe(expectedBase);
+      }
+
+      // Admin can edit loginId and email
+      const customLogin = `Custom${expectedBase}`;
+      const customEmail = `custom.${Date.now()}@gmail.com`;
+      const editLoginRes = await updateAdminUserRoute(
+        makeAuthReq(`http://localhost/api/admin/users/${c1.id}`, cookieAdmin, {
+          method: "PATCH",
+          body: { loginId: customLogin, email: customEmail },
+        }),
+        { params: Promise.resolve({ id: c1.id }) }
+      );
+      expect(editLoginRes.status).toBe(200);
+      expect((await editLoginRes.json()).user.loginId).toBe(customLogin);
+
+      // User can sign in with EITHER their Login ID (username) OR their Email ID
+      const byEmailLogin = await loginRoute(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": `10.9.8.${Math.random()}` },
+          body: JSON.stringify({ loginId: customEmail.toUpperCase(), password: "TempPass@123" }),
+        })
+      );
+      expect(byEmailLogin.status).toBe(200);
+      expect((await byEmailLogin.json()).user.id).toBe(c1.id);
+
+      const byUsernameLogin = await loginRoute(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": `10.9.7.${Math.random()}` },
+          body: JSON.stringify({ loginId: customLogin.toLowerCase(), password: "TempPass@123" }),
+        })
+      );
+      expect(byUsernameLogin.status).toBe(200);
+      expect((await byUsernameLogin.json()).user.loginId).toBe(customLogin);
+
+      // Cleanup created test users
+      await prisma.user.deleteMany({ where: { id: { in: [c1.id, c2.id] } } });
+    });
+
+    it("allows more than 10 active managers and enforces MAX_MANAGERS = 50", async () => {
+      expect(MAX_MANAGERS).toBe(50);
+      const existingActiveCount = await prisma.user.count({
+        where: { role: "MANAGER", isActive: true },
+      });
+      const toCreate = MAX_MANAGERS - existingActiveCount;
+      const tempIds: string[] = [];
+      try {
+        const hash = await bcrypt.hash("TempPass@123", 10);
+        for (let i = 0; i < toCreate; i++) {
+          const lid = `LimitTestMgr${Date.now()}${i}`;
+          const m = await prisma.user.create({
+            data: {
+              name: `Limit Test Mgr ${i}`,
+              loginId: lid,
+              loginIdLower: lid.toLowerCase(),
+              passwordHash: hash,
+              role: "MANAGER",
+              isActive: true,
+              mustChangePassword: false,
+            },
+          });
+          tempIds.push(m.id);
+        }
+
+        const totalActiveNow = await prisma.user.count({
+          where: { role: "MANAGER", isActive: true },
+        });
+        expect(totalActiveNow).toBe(50);
+
+        const overLimitRes = await createAdminUserRoute(
+          makeAuthReq("http://localhost/api/admin/users", cookieAdmin, {
+            method: "POST",
+            body: {
+              name: `Manager Over Limit ${Date.now()}`,
+              password: "TempPass@123",
+              role: "MANAGER",
+            },
+          })
+        );
+        expect(overLimitRes.status).toBe(400);
+        const errJson = await overLimitRes.json();
+        expect(errJson.error).toContain("50");
+      } finally {
+        if (tempIds.length > 0) {
+          await prisma.user.deleteMany({ where: { id: { in: tempIds } } });
+        }
+      }
+    });
+
     it("creates, edits, and deletes users and old managers safely", async () => {
       // 1. Create a worker via Admin POST API
       const createRes = await createAdminUserRoute(
@@ -576,7 +766,7 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
           method: "POST",
           body: {
             name: "CRUD Temp Worker",
-            email: "crud-worker@anand.local",
+            loginId: "CrudTempWorker",
             password: "TempPass@123",
             role: "WORKER",
             mobile: "9999900001",
@@ -595,7 +785,8 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
           method: "PATCH",
           body: {
             name: "CRUD Edited Worker",
-            email: "crud-worker-edited@anand.local",
+            loginId: "CrudEditedWorker",
+            email: "crud.worker@gmail.com",
             mobile: "9999900002",
             employeeId: "AND-998",
             isActive: true,
@@ -606,7 +797,8 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
       expect(editRes.status).toBe(200);
       const editedJson = await editRes.json();
       expect(editedJson.user.name).toBe("CRUD Edited Worker");
-      expect(editedJson.user.email).toBe("crud-worker-edited@anand.local");
+      expect(editedJson.user.loginId).toBe("CrudEditedWorker");
+      expect(editedJson.user.email).toBe("crud.worker@gmail.com");
 
       // 3. Delete worker via Admin DELETE API
       const delWorkerRes = await deleteAdminUserRoute(
@@ -621,10 +813,12 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
 
       // 4. Create an old manager, edit them, then delete them via Admin CRUD APIs
       const hash = await bcrypt.hash(testPassword, 10);
+      const oldLid = `OldMgr${Date.now()}`;
       const oldManager = await prisma.user.create({
         data: {
           name: "Old Manager To Remove",
-          email: `old-mgr-${Date.now()}@hlmando.local`,
+          loginId: oldLid,
+          loginIdLower: oldLid.toLowerCase(),
           passwordHash: hash,
           role: "MANAGER",
           isActive: false,
@@ -676,7 +870,7 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
     it("supports single common manager login + manager profile selection", async () => {
       await upsertCommonManagerAuthConfig({
         enabled: true,
-        email: "manager@hlmando.local",
+        loginId: "Manager",
         password: testPassword,
       });
 
@@ -685,7 +879,7 @@ describe("Digital Safe Work Permit System - Security, Workflow & Validation", ()
           method: "POST",
           headers: { "Content-Type": "application/json", "x-forwarded-for": "10.1.1.1" },
           body: JSON.stringify({
-            email: "manager@hlmando.local",
+            loginId: "  manager  ",
             password: testPassword,
           }),
         })

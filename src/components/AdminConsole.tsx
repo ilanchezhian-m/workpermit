@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { StatusBadge } from "./StatusBadge";
 import { formatIST } from "@/lib/timezone";
+import { MAX_MANAGERS } from "@/lib/permit-config";
+import { generateBaseLoginId, resolveUniqueLoginIdFromSet } from "@/lib/login-id";
 import {
   Users,
   MapPin,
@@ -24,7 +26,8 @@ import {
 interface AdminUser {
   id: string;
   name: string;
-  email: string;
+  loginId: string;
+  email: string | null;
   role: "WORKER" | "MANAGER" | "SAFETY" | "ADMIN";
   isActive: boolean;
   mobile: string | null;
@@ -57,7 +60,7 @@ interface AuditLogRow {
   action: string;
   ip: string | null;
   details: string;
-  user: { name: string; email: string } | null;
+  user: { name: string; loginId?: string; email: string | null } | null;
   permit: { id: string; permitNo: string } | null;
 }
 
@@ -112,6 +115,8 @@ export function AdminConsole({
 
   // Create User form
   const [newName, setNewName] = useState("");
+  const [newLoginId, setNewLoginId] = useState("");
+  const [newLoginIdEdited, setNewLoginIdEdited] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("TempPass@123");
   const [newRole, setNewRole] = useState<"WORKER" | "MANAGER" | "SAFETY" | "ADMIN">("WORKER");
@@ -124,6 +129,7 @@ export function AdminConsole({
   const [userSearch, setUserSearch] = useState("");
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [editName, setEditName] = useState("");
+  const [editLoginId, setEditLoginId] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editRole, setEditRole] = useState<"WORKER" | "MANAGER" | "SAFETY" | "ADMIN">("WORKER");
   const [editMobile, setEditMobile] = useState("");
@@ -149,12 +155,30 @@ export function AdminConsole({
 
   // Common Manager Shared Login Settings
   const [commonMgrEnabled, setCommonMgrEnabled] = useState(true);
-  const [commonMgrEmail, setCommonMgrEmail] = useState("manager@hlmando.local");
+  const [commonMgrLoginId, setCommonMgrLoginId] = useState("Manager");
   const [commonMgrPassword, setCommonMgrPassword] = useState("");
   const [savingCommonMgr, setSavingCommonMgr] = useState(false);
 
   const managers = users.filter((u) => u.role === "MANAGER" && u.isActive);
   const allManagersCount = users.filter((u) => u.role === "MANAGER").length;
+  const usersWithoutEmail = users.filter((u) => !u.email);
+
+  const suggestLoginIdForName = (fullName: string) => {
+    if (!fullName.trim()) return "";
+    const base = generateBaseLoginId(fullName);
+    const taken = new Set(users.map((u) => u.loginId.toLowerCase()));
+    if (commonMgrEnabled && commonMgrLoginId.trim()) {
+      taken.add(commonMgrLoginId.trim().toLowerCase());
+    }
+    return resolveUniqueLoginIdFromSet(base, taken);
+  };
+
+  const handleNewNameChange = (val: string) => {
+    setNewName(val);
+    if (!newLoginIdEdited) {
+      setNewLoginId(suggestLoginIdForName(val));
+    }
+  };
 
   const filteredUsers = users.filter((u) => {
     if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
@@ -162,7 +186,8 @@ export function AdminConsole({
       const q = userSearch.trim().toLowerCase();
       return (
         u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
+        u.loginId.toLowerCase().includes(q) ||
+        (u.email || "").toLowerCase().includes(q) ||
         (u.employeeId || "").toLowerCase().includes(q)
       );
     }
@@ -174,7 +199,8 @@ export function AdminConsole({
     setMsg("");
     setEditingUser(u);
     setEditName(u.name);
-    setEditEmail(u.email);
+    setEditLoginId(u.loginId);
+    setEditEmail(u.email || "");
     setEditRole(u.role);
     setEditMobile(u.mobile || "");
     setEditEmployeeId(u.employeeId || "");
@@ -192,6 +218,7 @@ export function AdminConsole({
     try {
       const payload: Record<string, unknown> = {
         name: editName,
+        loginId: editLoginId,
         email: editEmail,
         role: editRole,
         mobile: editMobile,
@@ -213,7 +240,7 @@ export function AdminConsole({
         return;
       }
       setEditingUser(null);
-      setMsg(`Updated user ${data.user.name} (${data.user.email}).`);
+      setMsg(`Updated user ${data.user.name} (${data.user.loginId}).`);
       await reloadUsers();
     } finally {
       setSavingEdit(false);
@@ -294,7 +321,7 @@ export function AdminConsole({
       const data = await res.json();
       if (data.config) {
         setCommonMgrEnabled(Boolean(data.config.enabled));
-        setCommonMgrEmail(String(data.config.email || "manager@hlmando.local"));
+        setCommonMgrLoginId(String(data.config.loginId || "Manager"));
       }
     }
   };
@@ -310,7 +337,7 @@ export function AdminConsole({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled: commonMgrEnabled,
-          email: commonMgrEmail,
+          loginId: commonMgrLoginId,
           password: commonMgrPassword,
         }),
       });
@@ -321,7 +348,7 @@ export function AdminConsole({
       }
       setCommonMgrPassword("");
       setMsg(
-        `Common Manager Login saved (${data.config.email}, ${
+        `Common Manager Login saved (${data.config.loginId}, ${
           data.config.enabled ? "Enabled" : "Disabled"
         }).`
       );
@@ -347,6 +374,7 @@ export function AdminConsole({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: newName,
+        loginId: newLoginId,
         email: newEmail,
         password: newPassword,
         role: newRole,
@@ -361,10 +389,12 @@ export function AdminConsole({
       return;
     }
     setNewName("");
+    setNewLoginId("");
+    setNewLoginIdEdited(false);
     setNewEmail("");
     setNewMobile("");
     setNewEmployeeId("");
-    setMsg(`Created user ${data.user.email} (must change password on first login).`);
+    setMsg(`Created user ${data.user.loginId} (must change password on first login).`);
     await reloadUsers();
   };
 
@@ -472,11 +502,11 @@ export function AdminConsole({
           <div>
             <h1 className="text-xl font-bold text-slate-900">Admin Control Center</h1>
             <p className="text-sm text-slate-600">
-              Manage users, 10-manager roster, areas, reassignments, reports, audit logs, and backups.
+              Manage users, up to {MAX_MANAGERS}-manager roster, areas, reassignments, reports, audit logs, and backups.
             </p>
           </div>
           <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
-            Active Managers: {managers.length} / 10
+            Active Managers: {managers.length} / {MAX_MANAGERS}
           </span>
         </div>
 
@@ -535,7 +565,7 @@ export function AdminConsole({
                   Common Manager Login (Shared ID &amp; Password)
                 </h2>
                 <p className="text-xs text-slate-600">
-                  All managers can sign in with this single common ID &amp; password and pick their name, while individual manager emails in the list below still receive targeted alerts &amp; notifications.
+                  All managers can sign in with this single common Login ID &amp; password and pick their name, while individual manager accounts still receive targeted in-app notifications (and email alerts if configured).
                 </p>
               </div>
               <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
@@ -550,11 +580,11 @@ export function AdminConsole({
             </div>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <input
-                type="email"
+                type="text"
                 required
-                placeholder="Common Manager Login ID (e.g. manager@hlmando.local)"
-                value={commonMgrEmail}
-                onChange={(e) => setCommonMgrEmail(e.target.value)}
+                placeholder="Common Manager Login ID (e.g. Manager)"
+                value={commonMgrLoginId}
+                onChange={(e) => setCommonMgrLoginId(e.target.value)}
                 className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
               />
               <input
@@ -585,13 +615,23 @@ export function AdminConsole({
                 required
                 placeholder="Full Name"
                 value={newName}
-                onChange={(e) => setNewName(e.target.value)}
+                onChange={(e) => handleNewNameChange(e.target.value)}
                 className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
               />
               <input
-                type="email"
+                type="text"
                 required
-                placeholder="Email"
+                placeholder="Login ID (auto-generated, editable)"
+                value={newLoginId}
+                onChange={(e) => {
+                  setNewLoginId(e.target.value);
+                  setNewLoginIdEdited(true);
+                }}
+                className="min-h-[42px] rounded-lg border border-slate-300 px-3 font-mono text-sm"
+              />
+              <input
+                type="email"
+                placeholder="Email (optional)"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
                 className="min-h-[42px] rounded-lg border border-slate-300 px-3 text-sm"
@@ -610,8 +650,8 @@ export function AdminConsole({
                 className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
               >
                 <option value="WORKER">WORKER</option>
-                <option value="MANAGER">MANAGER (max 10)</option>
-                <option value="SAFETY">SAFETY (ESH)</option>
+                <option value="MANAGER">MANAGER (max {MAX_MANAGERS})</option>
+                <option value="SAFETY">SAFETY (Safety Employee / ESH)</option>
                 <option value="ADMIN">ADMIN</option>
               </select>
               <input
@@ -663,7 +703,7 @@ export function AdminConsole({
                   },
                   {
                     key: "SAFETY",
-                    label: `Safety (${users.filter((u) => u.role === "SAFETY").length})`,
+                    label: `Safety Employees (${users.filter((u) => u.role === "SAFETY").length})`,
                   },
                   {
                     key: "ADMIN",
@@ -688,7 +728,7 @@ export function AdminConsole({
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search name, email, ID..."
+                  placeholder="Search name, Login ID, email, badge..."
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   className="min-h-[38px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs"
@@ -697,11 +737,22 @@ export function AdminConsole({
             </div>
           </div>
 
+          {usersWithoutEmail.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900">
+              <span className="font-bold">
+                Notice: {usersWithoutEmail.length} user(s) have no email address (using in-app notifications only):{" "}
+              </span>
+              <span className="text-amber-800">
+                {usersWithoutEmail.map((u) => `${u.name} (${u.loginId})`).join(", ")}
+              </span>
+            </div>
+          )}
+
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
-                  <th className="px-3 py-2.5">Name / Email</th>
+                  <th className="px-3 py-2.5">Name / Login ID / Email</th>
                   <th className="px-3 py-2.5">Role &amp; ID</th>
                   <th className="px-3 py-2.5">Assigned Manager</th>
                   <th className="px-3 py-2.5">Status</th>
@@ -720,13 +771,20 @@ export function AdminConsole({
                     <tr key={u.id}>
                       <td className="px-3 py-2.5">
                         <div className="font-bold text-slate-900">{u.name}</div>
-                        <div className="text-slate-500">{u.email}</div>
+                        <div className="font-mono text-slate-600">ID: {u.loginId}</div>
+                        {u.email ? (
+                          <div className="text-[11px] text-slate-500">Email: {u.email}</div>
+                        ) : (
+                          <div className="text-[11px] text-amber-700">No email (in-app alerts)</div>
+                        )}
                         {u.mobile && (
                           <div className="text-[11px] text-slate-400">{u.mobile}</div>
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="font-semibold text-slate-900">{u.role}</div>
+                        <div className="font-semibold text-slate-900">
+                          {u.role === "SAFETY" ? "SAFETY EMPLOYEE" : u.role}
+                        </div>
                         {u.employeeId && (
                           <div className="text-[11px] text-slate-500">{u.employeeId}</div>
                         )}
@@ -844,13 +902,25 @@ export function AdminConsole({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-bold text-slate-600">
-                      Email *
+                      Login ID *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editLoginId}
+                      onChange={(e) => setEditLoginId(e.target.value)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-600">
+                      Email (optional)
                     </label>
                     <input
                       type="email"
-                      required
                       value={editEmail}
                       onChange={(e) => setEditEmail(e.target.value)}
+                      placeholder="Leave blank if no email"
                       className="min-h-[40px] w-full rounded-lg border border-slate-300 px-3 text-sm"
                     />
                   </div>
@@ -865,8 +935,8 @@ export function AdminConsole({
                       className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm disabled:bg-slate-100"
                     >
                       <option value="WORKER">WORKER</option>
-                      <option value="MANAGER">MANAGER (max 10)</option>
-                      <option value="SAFETY">SAFETY (ESH)</option>
+                      <option value="MANAGER">MANAGER (max {MAX_MANAGERS})</option>
+                      <option value="SAFETY">SAFETY (Safety Employee / ESH)</option>
                       <option value="ADMIN">ADMIN</option>
                     </select>
                   </div>
@@ -974,7 +1044,7 @@ export function AdminConsole({
 
                 <p className="text-xs text-slate-600">
                   Are you sure you want to permanently delete{" "}
-                  <strong>{deletingUser.email}</strong>?
+                  <strong>{deletingUser.name} ({deletingUser.loginId})</strong>?
                 </p>
 
                 {deletingUser.role === "MANAGER" && (

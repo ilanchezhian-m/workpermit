@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   const logs = await prisma.auditLog.findMany({
     where,
     include: {
-      user: { select: { id: true, name: true, email: true, role: true } },
+      user: { select: { id: true, name: true, loginId: true, email: true, role: true } },
       permit: { select: { id: true, permitNo: true } },
     },
     orderBy: { createdAt: "desc" },
@@ -28,12 +28,13 @@ export async function GET(req: Request) {
 
   if (format === "csv") {
     const csv = rowsToCsv(
-      ["id", "createdAt", "action", "userName", "userEmail", "permitNo", "ip", "details"],
+      ["id", "createdAt", "action", "userName", "userLoginId", "userEmail", "permitNo", "ip", "details"],
       logs.map((l) => ({
         id: l.id,
         createdAt: l.createdAt.toISOString(),
         action: l.action,
         userName: l.user?.name ?? "System",
+        userLoginId: l.user?.loginId ?? "-",
         userEmail: l.user?.email ?? "-",
         permitNo: l.permit?.permitNo ?? "-",
         ip: l.ip ?? "-",

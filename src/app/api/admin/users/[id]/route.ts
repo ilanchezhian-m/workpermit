@@ -4,7 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser, jsonError } from "@/lib/api-helpers";
 import { updateUserSchema } from "@/lib/validation";
 import { hashPassword, revokeAllUserSessions } from "@/lib/auth";
-import { PERMIT_CONFIG } from "@/lib/permit-config";
+import { MAX_MANAGERS } from "@/lib/permit-config";
+import { normalizeLoginIdForLookup } from "@/lib/login-id";
+import { getCommonManagerAuthConfig } from "@/lib/common-manager";
 import { getClientIp, recordAuditLog } from "@/lib/audit";
 
 const deleteUserBodySchema = z
@@ -43,10 +45,33 @@ export async function PATCH(
     }
   }
 
-  if (data.email && data.email !== target.email) {
+  if (data.email !== undefined && data.email !== null && data.email !== target.email) {
     const conflict = await prisma.user.findUnique({ where: { email: data.email } });
     if (conflict && conflict.id !== target.id) {
       return jsonError("Another user already uses this email address.", 409);
+    }
+  }
+
+  let nextLoginId: string | undefined;
+  let nextLoginIdLower: string | undefined;
+  if (data.loginId !== undefined) {
+    nextLoginId = data.loginId.trim();
+    nextLoginIdLower = normalizeLoginIdForLookup(nextLoginId);
+
+    const commonMgr = await getCommonManagerAuthConfig();
+    if (
+      commonMgr &&
+      commonMgr.enabled &&
+      nextLoginIdLower === normalizeLoginIdForLookup(commonMgr.loginId)
+    ) {
+      return jsonError("This Login ID is reserved for Common Manager Login.", 409);
+    }
+
+    const loginConflict = await prisma.user.findFirst({
+      where: { loginIdLower: nextLoginIdLower, id: { not: target.id } },
+    });
+    if (loginConflict) {
+      return jsonError("Another user already uses this Login ID.", 409);
     }
   }
 
@@ -58,9 +83,9 @@ export async function PATCH(
     const activeManagers = await prisma.user.count({
       where: { role: "MANAGER", isActive: true, id: { not: target.id } },
     });
-    if (activeManagers >= PERMIT_CONFIG.maxManagersCount) {
+    if (activeManagers >= MAX_MANAGERS) {
       return jsonError(
-        `Maximum of ${PERMIT_CONFIG.maxManagersCount} active managers allowed.`,
+        `Maximum of ${MAX_MANAGERS} active managers allowed.`,
         400
       );
     }
@@ -75,7 +100,11 @@ export async function PATCH(
 
   const updatePayload: Record<string, unknown> = {};
   if (data.name !== undefined) updatePayload.name = data.name;
-  if (data.email !== undefined) updatePayload.email = data.email;
+  if (nextLoginId !== undefined && nextLoginIdLower !== undefined) {
+    updatePayload.loginId = nextLoginId;
+    updatePayload.loginIdLower = nextLoginIdLower;
+  }
+  if (data.email !== undefined) updatePayload.email = data.email ?? null;
   if (data.role !== undefined) updatePayload.role = data.role;
   if (data.isActive !== undefined) updatePayload.isActive = data.isActive;
   if (data.mobile !== undefined) updatePayload.mobile = data.mobile || null;
@@ -98,6 +127,7 @@ export async function PATCH(
     select: {
       id: true,
       name: true,
+      loginId: true,
       email: true,
       role: true,
       isActive: true,
@@ -113,7 +143,8 @@ export async function PATCH(
     data.isActive === false ||
     data.resetPassword ||
     (data.role && data.role !== target.role) ||
-    (data.email && data.email !== target.email)
+    (data.email !== undefined && (data.email ?? null) !== target.email) ||
+    (nextLoginIdLower !== undefined && nextLoginIdLower !== target.loginIdLower)
   ) {
     await revokeAllUserSessions(target.id);
   }
@@ -217,6 +248,7 @@ export async function DELETE(
     action: "ADMIN_USER_DELETED",
     details: {
       deletedUserId: target.id,
+      deletedLoginId: target.loginId,
       deletedEmail: target.email,
       deletedRole: target.role,
       replacementManagerId,

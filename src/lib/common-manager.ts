@@ -5,8 +5,16 @@ export const COMMON_MANAGER_SETTING_KEY = "common_manager_auth";
 
 export interface CommonManagerAuthConfig {
   enabled: boolean;
-  email: string;
+  loginId: string;
   passwordHash: string;
+}
+
+function normalizeCommonLoginId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === "manager@hlmando.local") {
+    return "Manager";
+  }
+  return trimmed;
 }
 
 export async function getCommonManagerAuthConfig(): Promise<CommonManagerAuthConfig | null> {
@@ -15,15 +23,23 @@ export async function getCommonManagerAuthConfig(): Promise<CommonManagerAuthCon
   });
   if (!row) return null;
   try {
-    const parsed = JSON.parse(row.value) as Partial<CommonManagerAuthConfig>;
+    const parsed = JSON.parse(row.value) as Partial<CommonManagerAuthConfig> & {
+      email?: string;
+    };
+    const rawLoginId =
+      typeof parsed.loginId === "string"
+        ? parsed.loginId
+        : typeof parsed.email === "string"
+        ? parsed.email
+        : null;
     if (
       typeof parsed.enabled === "boolean" &&
-      typeof parsed.email === "string" &&
+      rawLoginId !== null &&
       typeof parsed.passwordHash === "string"
     ) {
       return {
         enabled: parsed.enabled,
-        email: parsed.email.toLowerCase(),
+        loginId: normalizeCommonLoginId(rawLoginId),
         passwordHash: parsed.passwordHash,
       };
     }
@@ -35,9 +51,9 @@ export async function getCommonManagerAuthConfig(): Promise<CommonManagerAuthCon
 
 export async function upsertCommonManagerAuthConfig(params: {
   enabled: boolean;
-  email: string;
+  loginId: string;
   password?: string;
-}): Promise<{ enabled: boolean; email: string }> {
+}): Promise<{ enabled: boolean; loginId: string }> {
   const existing = await getCommonManagerAuthConfig();
   let passwordHash = existing?.passwordHash;
   if (params.password && params.password.trim().length > 0) {
@@ -47,13 +63,13 @@ export async function upsertCommonManagerAuthConfig(params: {
     passwordHash = await hashPassword("Password@123");
   }
 
-  const normalizedEmail = params.email.trim().toLowerCase();
+  const savedLoginId = normalizeCommonLoginId(params.loginId);
   await prisma.systemSetting.upsert({
     where: { key: COMMON_MANAGER_SETTING_KEY },
     update: {
       value: JSON.stringify({
         enabled: params.enabled,
-        email: normalizedEmail,
+        loginId: savedLoginId,
         passwordHash,
       }),
     },
@@ -61,11 +77,11 @@ export async function upsertCommonManagerAuthConfig(params: {
       key: COMMON_MANAGER_SETTING_KEY,
       value: JSON.stringify({
         enabled: params.enabled,
-        email: normalizedEmail,
+        loginId: savedLoginId,
         passwordHash,
       }),
     },
   });
 
-  return { enabled: params.enabled, email: normalizedEmail };
+  return { enabled: params.enabled, loginId: savedLoginId };
 }

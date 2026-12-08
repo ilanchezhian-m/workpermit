@@ -19,11 +19,23 @@ export const PERMIT_STATUSES = [
 ] as const;
 export type PermitStatus = (typeof PERMIT_STATUSES)[number];
 
-export const loginSchema = z.object({
-  email: z.string().trim().email("Valid email is required").toLowerCase(),
-  password: z.string().min(1, "Password is required"),
-  otpCode: z.string().trim().optional(),
-});
+export const loginSchema = z
+  .object({
+    loginId: z.string().trim().max(120).optional(),
+    email: z.string().trim().max(120).optional(),
+    password: z.string().min(1, "Password is required"),
+    otpCode: z.string().trim().optional(),
+  })
+  .superRefine((val, ctx) => {
+    const raw = (val.loginId || val.email || "").trim();
+    if (!raw) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Login ID or Email is required",
+        path: ["loginId"],
+      });
+    }
+  });
 
 export const verifyOtpSchema = z.object({
   challengeToken: z.string().min(1),
@@ -40,8 +52,27 @@ export const changePasswordSchema = z.object({
     .regex(/[0-9]/, "Must contain at least one number"),
 });
 
+export const optionalEmailSchema = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+  z.string().trim().email("Valid email is required").toLowerCase().nullable().optional()
+);
+
+export const loginIdFieldSchema = z
+  .string()
+  .trim()
+  .min(2, "Login ID must be at least 2 characters")
+  .max(80, "Login ID is too long")
+  .regex(
+    /^[A-Za-z0-9._-]+$/,
+    "Login ID can only contain letters, numbers, dots, underscores, or hyphens (no spaces)"
+  );
+
 export const forgotPasswordSchema = z.object({
-  email: z.string().trim().email("Valid email is required").toLowerCase(),
+  loginIdOrEmail: z
+    .string()
+    .trim()
+    .min(2, "Login ID or email is required")
+    .max(120),
 });
 
 export const resetPasswordSchema = z.object({
@@ -52,7 +83,11 @@ export const resetPasswordSchema = z.object({
 
 export const createUserSchema = z.object({
   name: z.string().trim().min(2, "Name is required").max(120),
-  email: z.string().trim().email("Valid email is required").toLowerCase(),
+  loginId: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    loginIdFieldSchema.optional()
+  ),
+  email: optionalEmailSchema,
   password: changePasswordSchema.shape.newPassword,
   role: z.enum(ROLES),
   mobile: z.string().trim().max(20).optional().or(z.literal("")),
@@ -62,7 +97,8 @@ export const createUserSchema = z.object({
 
 export const updateUserSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(120).optional(),
-  email: z.string().trim().email("Valid email is required").toLowerCase().optional(),
+  loginId: loginIdFieldSchema.optional(),
+  email: optionalEmailSchema,
   role: z.enum(ROLES).optional(),
   isActive: z.boolean().optional(),
   mobile: z.string().trim().max(20).optional().nullable(),
@@ -346,6 +382,6 @@ export const selectCommonManagerSchema = z.object({
 
 export const commonManagerConfigSchema = z.object({
   enabled: z.boolean(),
-  email: z.string().trim().email("Valid login ID email is required").toLowerCase(),
+  loginId: loginIdFieldSchema,
   password: changePasswordSchema.shape.newPassword.optional().or(z.literal("")),
 });

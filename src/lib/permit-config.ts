@@ -1,3 +1,5 @@
+export const MAX_MANAGERS = 50;
+
 export const PERMIT_CONFIG = {
   // Workflow & Timing (configurable via env)
   get maxValidityHours(): number {
@@ -22,7 +24,7 @@ export const PERMIT_CONFIG = {
   get enableHrApproval(): boolean {
     return process.env.ENABLE_HR_APPROVAL === "true";
   },
-  maxManagersCount: 10,
+  maxManagersCount: MAX_MANAGERS,
   sessionInactivityMinutes: 30,
   sessionMaxHours: 12,
   maxFailedLogins: 5,

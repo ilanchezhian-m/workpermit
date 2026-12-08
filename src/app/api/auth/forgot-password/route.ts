@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateRandomToken, sha256, verifyCsrfOrigin } from "@/lib/auth";
 import { forgotPasswordSchema } from "@/lib/validation";
+import { normalizeLoginIdForLookup } from "@/lib/login-id";
 import { PERMIT_CONFIG } from "@/lib/permit-config";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getClientIp, recordAuditLog } from "@/lib/audit";
@@ -24,11 +25,20 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   const parsed = forgotPasswordSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Valid email is required." }, { status: 400 });
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Login ID or email is required." },
+      { status: 400 }
+    );
   }
 
-  const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
-  if (user && user.isActive) {
+  const rawInput = parsed.data.loginIdOrEmail;
+  const user = rawInput.includes("@")
+    ? await prisma.user.findUnique({ where: { email: rawInput.toLowerCase() } })
+    : await prisma.user.findUnique({
+        where: { loginIdLower: normalizeLoginIdForLookup(rawInput) },
+      });
+
+  if (user && user.isActive && user.email) {
     const rawToken = generateRandomToken(24);
     await prisma.otpToken.create({
       data: {
@@ -60,6 +70,6 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     message:
-      "If an active account exists for that email, a password reset link (valid for 30 minutes) has been sent.",
+      "If an active account with a registered email exists, a password reset link (valid for 30 minutes) has been sent.",
   });
 }

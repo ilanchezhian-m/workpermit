@@ -3,19 +3,19 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Lock, Mail, AlertCircle } from "lucide-react";
+import { Lock, User, AlertCircle } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next");
 
-  const [email, setEmail] = useState("");
+  const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [otpMode, setOtpMode] = useState(false);
   const [managerSelectMode, setManagerSelectMode] = useState(false);
   const [managerOptions, setManagerOptions] = useState<
-    Array<{ id: string; name: string; email: string; employeeId?: string | null }>
+    Array<{ id: string; name: string; loginId: string; email?: string | null; employeeId?: string | null }>
   >([]);
   const [selectedManagerId, setSelectedManagerId] = useState("");
   const [challengeToken, setChallengeToken] = useState("");
@@ -31,7 +31,7 @@ function LoginForm() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ loginId, password }),
       });
       const rawText = await res.text();
       let data: Record<string, unknown> = {};
@@ -156,7 +156,7 @@ function LoginForm() {
               ? "Enter 6-digit OTP sent to your email"
               : managerSelectMode
               ? "Select your Manager profile to open your dashboard"
-              : "Sign in with your assigned account"}
+              : "Sign in with your Login ID (username) or registered email"}
           </p>
         </div>
 
@@ -181,7 +181,7 @@ function LoginForm() {
               >
                 {managerOptions.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.email})
+                    {m.name} ({m.loginId})
                   </option>
                 ))}
               </select>
@@ -208,16 +208,19 @@ function LoginForm() {
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="mb-1 block text-sm font-semibold text-slate-700">
-                Email Address
+                Login ID or Email
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
+                <User className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
                 <input
-                  type="email"
+                  type="text"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@hlmando.local"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  placeholder="e.g. AnanyaMenon or your@email.com"
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
                 />
               </div>
@@ -297,10 +300,10 @@ function LoginForm() {
         <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
           <div className="font-semibold text-slate-800">Demo Seed Logins (Password@123):</div>
           <div className="mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-            <span>Worker: worker1@anand.local</span>
-            <span>Common Mgr: manager@hlmando.local</span>
-            <span>Manager 1: manager1@hlmando.local</span>
-            <span>Safety: safety1@hlmando.local</span>
+            <span>Worker: AnandContractorWorker1</span>
+            <span>Common Mgr: Manager</span>
+            <span>Manager 1: ArunKumar</span>
+            <span>Safety: AnanyaMenon</span>
           </div>
         </div>
       </div>

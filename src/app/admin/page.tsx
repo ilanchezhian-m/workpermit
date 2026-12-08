@@ -21,6 +21,7 @@ export default async function AdminPage() {
       select: {
         id: true,
         name: true,
+        loginId: true,
         email: true,
         role: true,
         isActive: true,

@@ -10,7 +10,9 @@ export interface BackupPayload {
   users: Array<{
     id: string;
     name: string;
-    email: string;
+    loginId: string;
+    loginIdLower: string;
+    email: string | null;
     role: string;
     isActive: boolean;
     mobile: string | null;
@@ -53,6 +55,8 @@ export async function buildFullBackupPayload(): Promise<BackupPayload> {
       select: {
         id: true,
         name: true,
+        loginId: true,
+        loginIdLower: true,
         email: true,
         role: true,
         isActive: true,

@@ -23,7 +23,7 @@ import { AlertCircle, CheckCircle2, Plus, Trash2, ChevronLeft, ChevronRight, Sen
 interface MetaOption {
   id: string;
   name: string;
-  email?: string;
+  email?: string | null;
   mobile?: string | null;
 }
 

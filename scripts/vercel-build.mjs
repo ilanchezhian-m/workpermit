@@ -21,6 +21,7 @@ run("npx prisma generate");
 
 const targetDbUrl = getDirectDbUrl();
 if (targetDbUrl) {
+  run("npx tsx scripts/migrate-login-id.ts", { DATABASE_URL: targetDbUrl });
   run("npx prisma db push --skip-generate", { DATABASE_URL: targetDbUrl });
   run("npx tsx prisma/seed.ts", { DATABASE_URL: targetDbUrl });
 } else {

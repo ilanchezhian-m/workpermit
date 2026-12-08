@@ -35,7 +35,7 @@ interface CancellationAckItem {
   acknowledgedAt: string | null;
   ackIp: string | null;
   ackDevice: string | null;
-  user: { id: string; name: string; email: string; role: string };
+  user: { id: string; name: string; email: string | null; role: string };
 }
 
 interface ApprovalItem {
@@ -83,8 +83,8 @@ interface PermitDetailProps {
     lastActionComment: string | null;
     workTypes: string[];
     formData: PermitFormData;
-    createdBy: { id: string; name: string; email: string; mobile: string | null };
-    assignedManager: { id: string; name: string; email: string; mobile: string | null };
+    createdBy: { id: string; name: string; email: string | null; mobile: string | null };
+    assignedManager: { id: string; name: string; email: string | null; mobile: string | null };
     persons: Array<{ id: string; name: string; age: number; signature: string }>;
     approvals: ApprovalItem[];
     cancellationAcks: CancellationAckItem[];

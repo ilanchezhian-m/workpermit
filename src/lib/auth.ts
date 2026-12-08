@@ -70,7 +70,8 @@ export async function verifyChallengeToken(
 export interface SessionUser {
   id: string;
   name: string;
-  email: string;
+  loginId: string;
+  email: string | null;
   role: UserRole;
   isActive: boolean;
   mobile: string | null;
@@ -182,6 +183,7 @@ export async function getSessionUserFromJwt(jwt: string | undefined): Promise<Se
   return {
     id: session.user.id,
     name: session.user.name,
+    loginId: session.user.loginId,
     email: session.user.email,
     role: session.user.role as UserRole,
     isActive: session.user.isActive,

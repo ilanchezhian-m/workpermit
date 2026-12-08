@@ -14,8 +14,8 @@ export async function GET(req: Request) {
   const cfg = await getCommonManagerAuthConfig();
   return NextResponse.json({
     config: cfg
-      ? { enabled: cfg.enabled, email: cfg.email }
-      : { enabled: false, email: "manager@hlmando.local" },
+      ? { enabled: cfg.enabled, loginId: cfg.loginId }
+      : { enabled: false, loginId: "Manager" },
   });
 }
 
@@ -31,7 +31,7 @@ export async function PATCH(req: Request) {
 
   const saved = await upsertCommonManagerAuthConfig({
     enabled: parsed.data.enabled,
-    email: parsed.data.email,
+    loginId: parsed.data.loginId,
     password: parsed.data.password || undefined,
   });
 
@@ -40,7 +40,7 @@ export async function PATCH(req: Request) {
     action: "ADMIN_COMMON_MANAGER_UPDATED",
     details: {
       enabled: saved.enabled,
-      email: saved.email,
+      loginId: saved.loginId,
       passwordUpdated: Boolean(parsed.data.password),
     },
     ip: getClientIp(req),

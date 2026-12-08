@@ -50,7 +50,7 @@ export async function POST(req: Request) {
   const ip = getClientIp(req);
   const now = new Date();
 
-  if (PERMIT_CONFIG.enableOtp2fa) {
+  if (PERMIT_CONFIG.enableOtp2fa && manager.email) {
     const code = generateNumericOtp();
     await prisma.otpToken.create({
       data: {
@@ -86,7 +86,7 @@ export async function POST(req: Request) {
   await recordAuditLog({
     userId: manager.id,
     action: "LOGIN_COMMON_MANAGER_SUCCESS",
-    details: { role: manager.role, managerEmail: manager.email },
+    details: { role: manager.role, managerLoginId: manager.loginId, managerEmail: manager.email },
     ip,
   });
 
@@ -99,6 +99,7 @@ export async function POST(req: Request) {
     user: {
       id: manager.id,
       name: manager.name,
+      loginId: manager.loginId,
       email: manager.email,
       role: manager.role,
     },

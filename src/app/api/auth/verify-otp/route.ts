@@ -83,6 +83,7 @@ export async function POST(req: Request) {
     user: {
       id: user.id,
       name: user.name,
+      loginId: user.loginId,
       email: user.email,
       role: user.role,
     },

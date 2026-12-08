@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import { loginSchema, UserRole } from "@/lib/validation";
+import { normalizeLoginIdForLookup } from "@/lib/login-id";
 import { PERMIT_CONFIG } from "@/lib/permit-config";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getClientIp, recordAuditLog } from "@/lib/audit";
@@ -49,24 +50,29 @@ export async function POST(req: Request) {
     );
   }
 
-  const { email, password } = parsed.data;
+  const rawIdentifier = (parsed.data.loginId || parsed.data.email || "").trim();
+  const identifierLower = normalizeLoginIdForLookup(rawIdentifier);
 
   // Check Common Shared Manager Login first (if enabled by Admin)
   const commonMgr = await getCommonManagerAuthConfig();
-  if (commonMgr && commonMgr.enabled && email === commonMgr.email) {
-    const commonOk = await verifyPassword(password, commonMgr.passwordHash);
+  if (
+    commonMgr &&
+    commonMgr.enabled &&
+    identifierLower === normalizeLoginIdForLookup(commonMgr.loginId)
+  ) {
+    const commonOk = await verifyPassword(parsed.data.password, commonMgr.passwordHash);
     if (!commonOk) {
       await recordAuditLog({
         action: "LOGIN_COMMON_MANAGER_FAILED",
-        details: { email },
+        details: { loginId: rawIdentifier },
         ip,
       });
-      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+      return NextResponse.json({ error: "Invalid Login ID/email or password." }, { status: 401 });
     }
 
     const activeManagers = await prisma.user.findMany({
       where: { role: "MANAGER", isActive: true },
-      select: { id: true, name: true, email: true, employeeId: true },
+      select: { id: true, name: true, loginId: true, email: true, employeeId: true },
       orderBy: { name: "asc" },
     });
 
@@ -89,22 +95,27 @@ export async function POST(req: Request) {
     });
   }
 
-  const user = await prisma.user.findUnique({ where: { email } });
+  const password = parsed.data.password;
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [{ loginIdLower: identifierLower }, { email: identifierLower }],
+    },
+  });
 
   if (!user) {
     await recordAuditLog({
-      action: "LOGIN_FAILED_UNKNOWN_EMAIL",
-      details: { email },
+      action: "LOGIN_FAILED_UNKNOWN_ID",
+      details: { loginId: rawIdentifier },
       ip,
     });
-    return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    return NextResponse.json({ error: "Invalid Login ID/email or password." }, { status: 401 });
   }
 
   if (!user.isActive) {
     await recordAuditLog({
       userId: user.id,
       action: "LOGIN_BLOCKED_INACTIVE",
-      details: { email },
+      details: { loginId: user.loginId },
       ip,
     });
     return NextResponse.json(
@@ -151,7 +162,7 @@ export async function POST(req: Request) {
       {
         error: shouldLock
           ? `Too many failed attempts. Account locked for ${PERMIT_CONFIG.lockoutMinutes} minutes.`
-          : `Invalid email or password. (${PERMIT_CONFIG.maxFailedLogins - nextFailed} attempts left before lockout)`,
+          : `Invalid Login ID/email or password. (${PERMIT_CONFIG.maxFailedLogins - nextFailed} attempts left before lockout)`,
       },
       { status: shouldLock ? 423 : 401 }
     );
@@ -165,9 +176,10 @@ export async function POST(req: Request) {
     });
   }
 
-  // Optional 2-step OTP for MANAGER, SAFETY, ADMIN
+  // Optional 2-step OTP for MANAGER, SAFETY, ADMIN (skipped if user has no email)
   if (
     PERMIT_CONFIG.enableOtp2fa &&
+    user.email &&
     (user.role === "MANAGER" || user.role === "SAFETY" || user.role === "ADMIN")
   ) {
     const code = generateNumericOtp();
@@ -227,6 +239,7 @@ export async function POST(req: Request) {
     user: {
       id: user.id,
       name: user.name,
+      loginId: user.loginId,
       email: user.email,
       role: user.role,
     },

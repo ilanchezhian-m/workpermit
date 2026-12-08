@@ -38,13 +38,13 @@ A production-ready, mobile-first web application digitizing the HL Mando & Anand
 
 All seeded accounts use password: **`Password@123`**
 
-| Role | Email(s) | Notes |
+| Role | Login ID(s) | Notes |
 |---|---|---|
-| **ADMIN** | `admin@hlmando.local` | Full admin console: Users & Managers CRUD, Common Manager Login config, reassign, reports, audit logs, backups |
-| **COMMON MANAGER** | `manager@hlmando.local` | Single shared Manager login ID & password; select your manager profile after login |
-| **MANAGER** | `manager1@hlmando.local` .. `manager10@hlmando.local` | Individual manager accounts (up to 10); each receives targeted emails and sees only permits assigned to them |
-| **SAFETY (ESH)** | `safety1@hlmando.local` .. `safety3@hlmando.local` | Sees all permits; read-only while `PENDING_MANAGER`; final approval after manager |
-| **WORKER** | `worker1@anand.local` .. `worker15@anand.local` | Each assigned to one of the 10 managers |
+| **ADMIN** | `Ilanchezhian`, `Praveen` | Full admin console: Users & Managers CRUD, Common Manager Login config, reassign, reports, audit logs, backups |
+| **COMMON MANAGER** | `Manager` | Single shared Manager login ID & password; select your manager profile after login |
+| **MANAGER** | `ArunKumar` .. `NitinDeshmukh` | Individual manager accounts (up to 50); each receives in-app notifications (and optional emails) and sees only permits assigned to them |
+| **SAFETY EMPLOYEES (ESH)** | `AnanyaMenon`, `RohanDeshpande`, `KavitaSingh`, `DeepaKrishnan`, `ArvindSwaminathan` | Sees all permits; read-only while `PENDING_MANAGER`; final approval after manager |
+| **WORKER** | `AnandContractorWorker1` .. `AnandContractorWorker15` | Each assigned to a manager |
 
 ## Configuration Flags (`.env`)
 
@@ -54,7 +54,7 @@ All seeded accounts use password: **`Password@123`**
 - `MANAGER_REMINDER_HOURS="4"` — Hours before manager reminder email.
 - `MANAGER_ESCALATION_HOURS="8"` — Hours before escalation email to Safety & Admin.
 - `CANCELLATION_ACK_REMINDER_MINUTES="15"` — Minutes before reminding manager & safety about unacknowledged cancelled permits.
-- `ADMIN_BACKUP_EMAIL="admin@hlmando.local"` — Recipient for the daily 11:00 PM IST backup email.
+- `ADMIN_BACKUP_EMAIL="praveenjk241999@gmail.com"` — Recipient for the daily 11:00 PM IST backup email.
 
 ## Email Configuration (SMTP)
 
@@ -65,7 +65,7 @@ SMTP_PORT="587"
 SMTP_SECURE="false"
 SMTP_USER="smtp-user"
 SMTP_PASS="smtp-password"
-MAIL_FROM="Digital Safe Work Permit <noreply@hlmando-anand.local>"
+MAIL_FROM="Digital Safe Work Permit <noreply@yourcompany.com>"
 APP_BASE_URL="https://swp.yourcompany.com"
 ```
 When `SMTP_HOST` is empty, emails are logged to the console and saved to the `OutboxEmail` table (viewable in **Admin -> Backup & Outbox**).

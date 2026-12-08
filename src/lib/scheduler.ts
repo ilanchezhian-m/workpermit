@@ -107,21 +107,30 @@ export async function runMaintenanceTick(now = new Date()) {
       data: { managerReminder4hSentAt: now },
     });
 
-    await sendPermitTemplateEmail({
-      template: "manager-reminder",
-      to: permit.assignedManager.email,
-      permit: {
-        permitId: permit.id,
-        permitNo: permit.permitNo,
-        workerName: permit.createdBy.name,
-        areaOfWork: permit.areaOfWork,
-        workTypes: parseWorkTypes(permit.workTypes),
-        validFrom: permit.validFrom,
-        validTo: permit.validTo,
-      },
-      managerName: permit.assignedManager.name,
-      comment: `Waiting for over ${PERMIT_CONFIG.managerReminderHours} hours.`,
-    });
+    await createInAppNotifications(
+      [permit.assignedManagerId],
+      permit.id,
+      "MANAGER_REMINDER",
+      `Reminder: permit ${permit.permitNo} is still awaiting your approval.`
+    );
+
+    if (permit.assignedManager.email) {
+      await sendPermitTemplateEmail({
+        template: "manager-reminder",
+        to: permit.assignedManager.email,
+        permit: {
+          permitId: permit.id,
+          permitNo: permit.permitNo,
+          workerName: permit.createdBy.name,
+          areaOfWork: permit.areaOfWork,
+          workTypes: parseWorkTypes(permit.workTypes),
+          validFrom: permit.validFrom,
+          validTo: permit.validTo,
+        },
+        managerName: permit.assignedManager.name,
+        comment: `Waiting for over ${PERMIT_CONFIG.managerReminderHours} hours.`,
+      });
+    }
     results.manager4hRemindersSent += 1;
   }
 
@@ -150,9 +159,10 @@ export async function runMaintenanceTick(now = new Date()) {
         data: { managerReminder8hSentAt: now },
       });
 
-      const recipients = Array.from(
-        new Set([permit.assignedManager.email, ...escalationUsers.map((u) => u.email)])
-      );
+      const recipients = [
+        permit.assignedManager.email,
+        ...escalationUsers.map((u) => u.email),
+      ].filter((e): e is string => Boolean(e));
 
       await createInAppNotifications(
         [permit.assignedManagerId, ...escalationUsers.map((u) => u.id)],
@@ -214,9 +224,10 @@ export async function runMaintenanceTick(now = new Date()) {
         data: { ackReminderSentAt: now },
       });
 
-      const emailTargets = Array.from(
-        new Set([permit.assignedManager.email, ...safetyUsers.map((s) => s.email)])
-      );
+      const emailTargets = [
+        permit.assignedManager.email,
+        ...safetyUsers.map((s) => s.email),
+      ].filter((e): e is string => Boolean(e));
 
       await sendCancellationAckReminderEmail({
         to: emailTargets,

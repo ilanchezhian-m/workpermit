@@ -36,7 +36,7 @@ export function AppShell({
   user,
   children,
 }: {
-  user: { id: string; name: string; email: string; role: UserRole };
+  user: { id: string; name: string; loginId?: string; email: string | null; role: UserRole };
   children: React.ReactNode;
 }) {
   const router = useRouter();

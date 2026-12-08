@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Mail, CheckCircle2, AlertCircle } from "lucide-react";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  const [loginIdOrEmail, setLoginIdOrEmail] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -19,7 +19,7 @@ export default function ForgotPasswordPage() {
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ loginIdOrEmail }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -43,7 +43,7 @@ export default function ForgotPasswordPage() {
           </div>
           <h1 className="text-xl font-bold text-slate-900">Forgot Password</h1>
           <p className="mt-1 text-xs text-slate-600">
-            Enter your email to receive a 30-minute password reset link.
+            Enter your Login ID or registered email to receive a 30-minute password reset link.
           </p>
         </div>
 
@@ -62,11 +62,11 @@ export default function ForgotPasswordPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <input
-            type="email"
+            type="text"
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@hlmando.local"
+            value={loginIdOrEmail}
+            onChange={(e) => setLoginIdOrEmail(e.target.value)}
+            placeholder="Login ID (e.g. AnanyaMenon) or email"
             className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
           />
           <button

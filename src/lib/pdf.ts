@@ -27,13 +27,13 @@ export interface PermitForPdf {
   hrApprovedAt: Date | null;
   closedAt: Date | null;
   cancelledAt?: Date | null;
-  cancelledBy?: { name: string; email: string } | null;
+  cancelledBy?: { name: string; email: string | null } | null;
   cancellationReason?: string | null;
   cancellationCategory?: string | null;
   workTypes: string[];
   formData: PermitFormData;
-  createdBy: { name: string; email: string };
-  assignedManager: { name: string; email: string };
+  createdBy: { name: string; email: string | null };
+  assignedManager: { name: string; email: string | null };
   persons: Array<{ name: string; age: number; signature: string }>;
   approvals: Array<{
     stage: string;
@@ -47,7 +47,7 @@ export interface PermitForPdf {
     status: string;
     acknowledgedAt: Date | null;
     ackIp: string | null;
-    user: { name: string; email: string; role: string };
+    user: { name: string; email: string | null; role: string };
   }>;
 }
 

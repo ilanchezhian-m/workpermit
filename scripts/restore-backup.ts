@@ -2,6 +2,11 @@ import fs from "fs";
 import path from "path";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
+import {
+  generateBaseLoginId,
+  normalizeLoginIdForLookup,
+  resolveUniqueLoginIdFromSet,
+} from "../src/lib/login-id";
 
 const prisma = new PrismaClient();
 
@@ -9,7 +14,9 @@ interface RestoreBackupFile {
   users?: Array<{
     id: string;
     name: string;
-    email: string;
+    loginId?: string;
+    loginIdLower?: string;
+    email?: string | null;
     role: string;
     isActive: boolean;
     mobile?: string | null;
@@ -58,13 +65,25 @@ async function main() {
   }
 
   if (data.users) {
+    const takenLoginIds = new Set<string>();
     // First pass without managerId to avoid FK ordering issues
     for (const u of data.users) {
+      const base = u.loginId?.trim() || generateBaseLoginId(u.name);
+      const loginId = resolveUniqueLoginIdFromSet(base, takenLoginIds);
+      const loginIdLower = normalizeLoginIdForLookup(loginId);
+      takenLoginIds.add(loginIdLower);
+      const email =
+        u.email && !u.email.endsWith(".local") && u.email.trim().length > 0
+          ? u.email.trim().toLowerCase()
+          : null;
+
       await prisma.user.upsert({
         where: { id: u.id },
         update: {
           name: u.name,
-          email: u.email,
+          loginId,
+          loginIdLower,
+          email,
           role: u.role,
           isActive: u.isActive,
           mobile: u.mobile ?? null,
@@ -73,7 +92,9 @@ async function main() {
         create: {
           id: u.id,
           name: u.name,
-          email: u.email,
+          loginId,
+          loginIdLower,
+          email,
           passwordHash: tempPasswordHash,
           role: u.role,
           isActive: u.isActive,

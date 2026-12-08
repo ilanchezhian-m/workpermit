@@ -9,6 +9,13 @@ export async function POST(req: Request) {
   const auth = await requireApiUser(req, ["MANAGER", "SAFETY", "ADMIN"]);
   if ("response" in auth) return auth.response;
 
+  if (!auth.user.email) {
+    return NextResponse.json(
+      { error: "No email address is configured on your account. Please sign using your password." },
+      { status: 400 }
+    );
+  }
+
   const code = generateNumericOtp();
   await prisma.otpToken.create({
     data: {

@@ -9,8 +9,25 @@ export interface EmailAttachment {
   contentType?: string;
 }
 
+export type EmailRecipientInput =
+  | string
+  | null
+  | undefined
+  | Array<string | null | undefined>;
+
+export function filterValidEmails(input: EmailRecipientInput): string[] {
+  const list = Array.isArray(input) ? input : [input];
+  return Array.from(
+    new Set(
+      list
+        .map((item) => (typeof item === "string" ? item.trim() : ""))
+        .filter((item) => item.length > 0 && item.includes("@"))
+    )
+  );
+}
+
 export interface SendMailInput {
-  to: string | string[];
+  to: EmailRecipientInput;
   subject: string;
   text: string;
   html: string;
@@ -47,12 +64,16 @@ function formatWorkTypesLabels(workTypes: string[]): string {
 }
 
 export async function sendMail(input: SendMailInput): Promise<void> {
-  const recipients = Array.isArray(input.to) ? input.to.filter(Boolean) : [input.to];
+  const recipients = filterValidEmails(input.to);
   if (recipients.length === 0) return;
 
   const toHeader = recipients.join(", ");
   const smtpHost = process.env.SMTP_HOST?.trim();
-  const mailFrom = process.env.MAIL_FROM || "Digital Safe Work Permit <noreply@hlmando-anand.local>";
+  const mailFrom =
+    process.env.MAIL_FROM ||
+    (process.env.SMTP_USER
+      ? `Digital Safe Work Permit <${process.env.SMTP_USER}>`
+      : "Digital Safe Work Permit");
   const attachmentNames = input.attachments?.map((a) => a.filename).join(", ") || null;
 
   if (!smtpHost) {
@@ -226,7 +247,7 @@ export async function sendPermitTemplateEmail(params: {
     | "expiry-reminder"
     | "manager-reminder"
     | "reassigned";
-  to: string | string[];
+  to: EmailRecipientInput;
   permit: PermitEmailSummary;
   managerName?: string;
   actorName?: string;
@@ -389,7 +410,7 @@ export async function sendPasswordResetEmail(params: {
 }
 
 export async function sendCancellationEmail(params: {
-  to: string | string[];
+  to: EmailRecipientInput;
   permitId: string;
   permitNo: string;
   areaOfWork: string;
@@ -455,7 +476,7 @@ export async function sendCancellationEmail(params: {
 }
 
 export async function sendCancellationAckReminderEmail(params: {
-  to: string | string[];
+  to: EmailRecipientInput;
   permitId: string;
   permitNo: string;
   areaOfWork: string;
