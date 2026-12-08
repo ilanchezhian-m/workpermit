@@ -299,10 +299,8 @@ function LoginForm() {
         <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
           <div className="font-semibold text-slate-800">Demo Seed Logins (Password@123):</div>
           <div className="mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-            <span>Worker: RahulSharma</span>
-            <span>Common Mgr: Manager</span>
-            <span>Manager: PriyaVerma</span>
-            <span>Safety: KiranNair</span>
+            <span>Worker: worker1</span>
+            <span>Manager: Manager2</span>
           </div>
         </div>
       </div>
