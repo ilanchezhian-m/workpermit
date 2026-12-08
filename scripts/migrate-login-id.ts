@@ -14,6 +14,10 @@ interface ExistingUserRow {
   loginIdLower: string | null;
 }
 
+function sqlLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
 async function getUserTableColumns(isSqlite: boolean): Promise<Set<string>> {
   if (isSqlite) {
     const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
@@ -46,30 +50,28 @@ async function main() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "loginIdLower" TEXT`);
   }
 
-  // Deactivate legacy default admin@hlmando.local before clearing .local placeholder domains
+  // Deactivate legacy default admin@hlmando.local (leave email column non-null until prisma db push makes email nullable)
   await prisma.$executeRawUnsafe(
     `UPDATE "User" SET "role" = 'WORKER', "isActive" = ${isSqlite ? 0 : "false"} WHERE "email" = 'admin@hlmando.local'`
-  );
-
-  // Clear .local / placeholder email domains
-  await prisma.$executeRawUnsafe(
-    `UPDATE "User" SET "email" = NULL WHERE "email" LIKE '%.local' OR "email" LIKE '%@example.%'`
   );
 
   const users = await prisma.$queryRawUnsafe<ExistingUserRow[]>(
     `SELECT "id", "name", "loginId", "loginIdLower" FROM "User" ORDER BY "createdAt" ASC`
   );
 
+  const claimedIds = new Set<string>();
   const takenLower = new Set<string>();
+
   for (const u of users) {
     const existing = u.loginId?.trim();
     if (existing) {
       const lower = normalizeLoginIdForLookup(existing);
       if (!takenLower.has(lower)) {
         takenLower.add(lower);
-        if (u.loginIdLower !== lower || u.loginId !== existing) {
+        claimedIds.add(u.id);
+        if (u.loginId !== existing || u.loginIdLower !== lower) {
           await prisma.$executeRawUnsafe(
-            `UPDATE "User" SET "loginId" = '${existing.replace(/'/g, "''")}', "loginIdLower" = '${lower.replace(/'/g, "''")}' WHERE "id" = '${u.id.replace(/'/g, "''")}'`
+            `UPDATE "User" SET "loginId" = ${sqlLiteral(existing)}, "loginIdLower" = ${sqlLiteral(lower)} WHERE "id" = ${sqlLiteral(u.id)}`
           );
         }
       }
@@ -77,29 +79,22 @@ async function main() {
   }
 
   for (const u of users) {
-    const existing = u.loginId?.trim();
-    const existingLower = existing ? normalizeLoginIdForLookup(existing) : "";
-    if (!existing || !u.loginIdLower) {
-      const base = existing || generateBaseLoginId(u.name);
-      const uniqueLoginId = resolveUniqueLoginIdFromSet(base, takenLower);
-      const uniqueLower = normalizeLoginIdForLookup(uniqueLoginId);
-      takenLower.add(uniqueLower);
-      await prisma.$executeRawUnsafe(
-        `UPDATE "User" SET "loginId" = '${uniqueLoginId.replace(/'/g, "''")}', "loginIdLower" = '${uniqueLower.replace(/'/g, "''")}' WHERE "id" = '${u.id.replace(/'/g, "''")}'`
-      );
-    } else if (existingLower !== u.loginIdLower) {
-      await prisma.$executeRawUnsafe(
-        `UPDATE "User" SET "loginIdLower" = '${existingLower.replace(/'/g, "''")}' WHERE "id" = '${u.id.replace(/'/g, "''")}'`
-      );
-    }
+    if (claimedIds.has(u.id)) continue;
+    const base = u.loginId?.trim() || generateBaseLoginId(u.name);
+    const uniqueLoginId = resolveUniqueLoginIdFromSet(base, takenLower);
+    const uniqueLower = normalizeLoginIdForLookup(uniqueLoginId);
+    takenLower.add(uniqueLower);
+    await prisma.$executeRawUnsafe(
+      `UPDATE "User" SET "loginId" = ${sqlLiteral(uniqueLoginId)}, "loginIdLower" = ${sqlLiteral(uniqueLower)} WHERE "id" = ${sqlLiteral(u.id)}`
+    );
   }
 
   // Migrate common_manager_auth setting if it still references legacy email
-  const settingRows = await prisma.$queryRawUnsafe<Array<{ key: string; value: string }>>(
-    `SELECT "key", "value" FROM "SystemSetting" WHERE "key" = 'common_manager_auth'`
-  );
-  if (settingRows.length > 0) {
-    try {
+  try {
+    const settingRows = await prisma.$queryRawUnsafe<Array<{ key: string; value: string }>>(
+      `SELECT "key", "value" FROM "SystemSetting" WHERE "key" = 'common_manager_auth'`
+    );
+    if (settingRows.length > 0) {
       const parsed = JSON.parse(settingRows[0].value) as {
         enabled?: boolean;
         loginId?: string;
@@ -117,12 +112,12 @@ async function main() {
           passwordHash: parsed.passwordHash || "",
         });
         await prisma.$executeRawUnsafe(
-          `UPDATE "SystemSetting" SET "value" = '${nextVal.replace(/'/g, "''")}' WHERE "key" = 'common_manager_auth'`
+          `UPDATE "SystemSetting" SET "value" = ${sqlLiteral(nextVal)} WHERE "key" = 'common_manager_auth'`
         );
       }
-    } catch {
-      // ignore malformed JSON
     }
+  } catch {
+    // Ignore if SystemSetting table is absent or contains invalid JSON
   }
 
   console.log(`[migrate-login-id] Verified loginId for ${users.length} user(s).`);
