@@ -195,7 +195,7 @@ export function PermitWizardForm({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
-              HL Mando • Contractor: Anand
+              HL Mando
             </div>
             <h1 className="text-xl font-bold text-slate-900">
               {initial?.id ? `Edit Permit (${initial.permitNo})` : "New Safe Work Permit"}

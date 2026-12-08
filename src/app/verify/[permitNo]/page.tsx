@@ -57,7 +57,7 @@ export default async function PublicVerifyPermitPage({
             </div>
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                HL Mando • Anand
+                HL Mando
               </div>
               <div className="text-base font-bold text-slate-900">
                 Permit Verification

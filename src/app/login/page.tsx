@@ -3,7 +3,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ShieldCheck, Lock, Mail, AlertCircle } from "lucide-react";
+import { Lock, Mail, AlertCircle } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
@@ -143,12 +143,11 @@ function LoginForm() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-100 px-4 py-8">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-md sm:p-8">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 text-white">
-            <ShieldCheck className="h-7 w-7" />
-          </div>
-          <div className="text-xs font-bold uppercase tracking-widest text-blue-700">
-            HL Mando • Contractor: Anand
-          </div>
+          <img
+            src="/hl-mando-logo.jpg"
+            alt="HL Mando"
+            className="mx-auto mb-3 h-14 w-auto object-contain"
+          />
           <h1 className="mt-1 text-2xl font-bold text-slate-900">
             Digital Safe Work Permit
           </h1>

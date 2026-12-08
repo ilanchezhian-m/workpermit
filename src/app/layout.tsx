@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Digital Safe Work Permit System | HL Mando - Anand",
+  title: "Digital Safe Work Permit System | HL Mando",
   description:
-    "Mobile-first Digital Safe Work Permit workflow, approvals, ESH verification, PDF export, and QR verification for HL Mando & Anand.",
+    "Mobile-first Digital Safe Work Permit workflow, approvals, ESH verification, PDF export, and QR verification for HL Mando.",
 };
 
 export const viewport: Viewport = {

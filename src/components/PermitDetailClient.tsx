@@ -437,7 +437,7 @@ export function PermitDetailClient({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
-              HL Mando • Contractor: {permit.formData.contractorName || "Anand"}
+              HL Mando
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2.5">
               <h1 className="font-mono text-2xl font-bold text-slate-900">
