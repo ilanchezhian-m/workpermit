@@ -107,8 +107,8 @@ export function AppShell({
             <div className="rounded-md bg-white px-2.5 py-1.5 shadow-sm">
               <img
                 src="/hl-mando-logo.png"
-                alt="HL Mando"
-                className="h-7 w-auto object-contain sm:h-8"
+                alt="HL Mando | ANAND"
+                className="h-6 w-auto object-contain sm:h-7"
               />
             </div>
             <div>
