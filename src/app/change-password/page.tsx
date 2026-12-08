@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, AlertCircle, CheckCircle2 } from "lucide-react";
+import { PasswordInput } from "@/components/PasswordInput";
 
 export default function ChangePasswordPage() {
   const router = useRouter();
@@ -79,36 +80,36 @@ export default function ChangePasswordPage() {
             <label className="mb-1 block text-sm font-semibold text-slate-700">
               Current Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              autoComplete="current-password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
             />
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-slate-700">
               New Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
             />
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-slate-700">
               Confirm New Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
             />
           </div>
           <button

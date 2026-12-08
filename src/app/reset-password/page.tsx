@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Lock, CheckCircle2, AlertCircle } from "lucide-react";
+import { PasswordInput } from "@/components/PasswordInput";
 
 function ResetPasswordInner() {
   const params = useSearchParams();
@@ -83,21 +84,21 @@ function ResetPasswordInner() {
               placeholder="Email"
               className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
             />
-            <input
-              type="password"
+            <PasswordInput
               required
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="New password"
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
             />
-            <input
-              type="password"
+            <PasswordInput
               required
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Confirm new password"
-              className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
             />
             <button
               type="submit"

@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Lock, User, AlertCircle } from "lucide-react";
+import { PasswordInput } from "@/components/PasswordInput";
 
 function LoginForm() {
   const router = useRouter();
@@ -230,17 +231,15 @@ function LoginForm() {
               <label className="mb-1 block text-sm font-semibold text-slate-700">
                 Password
               </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="min-h-[46px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm focus:border-blue-600 focus:outline-none"
-                />
-              </div>
+              <PasswordInput
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                leftIcon={<Lock className="h-4 w-4 text-slate-400" />}
+                className="min-h-[46px] w-full rounded-lg border border-slate-300 text-sm focus:border-blue-600 focus:outline-none"
+              />
             </div>
 
             <div className="flex items-center justify-end">

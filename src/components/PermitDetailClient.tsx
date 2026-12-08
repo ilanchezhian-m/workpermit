@@ -12,6 +12,7 @@ import type { PermitFormData, UserRole } from "@/lib/validation";
 import { formatIST, toISTDateTimeLocalValue } from "@/lib/timezone";
 import { PermitProgressLine, StatusBadge } from "./StatusBadge";
 import { SignaturePad } from "./SignaturePad";
+import { PasswordInput } from "./PasswordInput";
 import {
   FileDown,
   QrCode,
@@ -749,13 +750,12 @@ export function PermitDetailClient({
                 </div>
               </div>
               {cancelSigMode === "password" ? (
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   value={cancelPassword}
                   onChange={(e) => setCancelPassword(e.target.value)}
                   placeholder="Re-enter your password to confirm cancellation"
-                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white pl-3 text-sm"
                 />
               ) : (
                 <div className="flex gap-2">
@@ -940,13 +940,12 @@ export function PermitDetailClient({
                   </div>
 
                   {sigMode === "password" ? (
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       value={sigPassword}
                       onChange={(e) => setSigPassword(e.target.value)}
                       placeholder="Re-enter your login password to sign"
-                      className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                      className="min-h-[44px] w-full rounded-lg border border-slate-300 pl-3 text-sm"
                     />
                   ) : (
                     <div className="space-y-2">
