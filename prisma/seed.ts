@@ -47,6 +47,15 @@ async function ensureSeedUser(params: {
         },
       });
     }
+    if (!existing.email && params.email) {
+      const emailTaken = await prisma.user.findUnique({ where: { email: params.email } });
+      if (!emailTaken) {
+        return prisma.user.update({
+          where: { id: existing.id },
+          data: { email: params.email },
+        });
+      }
+    }
     return existing;
   }
 
@@ -76,18 +85,13 @@ async function main() {
 
   const demoPasswordHash = await bcrypt.hash("Password@123", 10);
 
-  // 1. Revoke admin access & clear any legacy .local placeholder emails
+  // 1. Revoke admin access for legacy demo admin@hlmando.local if present
   await prisma.user.updateMany({
     where: { email: "admin@hlmando.local" },
     data: {
       role: "WORKER",
       isActive: false,
-      email: null,
     },
-  });
-  await prisma.user.updateMany({
-    where: { email: { endsWith: ".local" } },
-    data: { email: null },
   });
 
   const existingUsers = await prisma.user.findMany({
@@ -164,7 +168,7 @@ async function main() {
     const idx = i + 1;
     const s = await ensureSeedUser({
       name: safetyNames[i],
-      email: null,
+      email: `safety${idx}@hlmando.local`,
       passwordHash: demoPasswordHash,
       role: "SAFETY",
       mobile: `98000002${String(idx).padStart(2, "0")}`,

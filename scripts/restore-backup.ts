@@ -73,9 +73,7 @@ async function main() {
       const loginIdLower = normalizeLoginIdForLookup(loginId);
       takenLoginIds.add(loginIdLower);
       const email =
-        u.email && !u.email.endsWith(".local") && u.email.trim().length > 0
-          ? u.email.trim().toLowerCase()
-          : null;
+        u.email && u.email.trim().length > 0 ? u.email.trim().toLowerCase() : null;
 
       await prisma.user.upsert({
         where: { id: u.id },
