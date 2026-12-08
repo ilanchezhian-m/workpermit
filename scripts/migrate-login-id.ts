@@ -50,7 +50,7 @@ async function main() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "loginIdLower" TEXT`);
   }
 
-  // Deactivate legacy default admin@hlmando.local (leave email column non-null until prisma db push makes email nullable)
+  // Deactivate legacy default admin@hlmando.local without dropping its email yet
   await prisma.$executeRawUnsafe(
     `UPDATE "User" SET "role" = 'WORKER', "isActive" = ${isSqlite ? 0 : "false"} WHERE "email" = 'admin@hlmando.local'`
   );
@@ -89,6 +89,19 @@ async function main() {
     );
   }
 
+  // Finalize constraints & unique indexes cleanly so `prisma db push` sees zero unsafe/data-loss diffs on Postgres
+  if (!isSqlite) {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "User" ALTER COLUMN "loginId" SET NOT NULL`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "User" ALTER COLUMN "loginIdLower" SET NOT NULL`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "User" ALTER COLUMN "email" DROP NOT NULL`);
+  }
+  await prisma.$executeRawUnsafe(
+    `CREATE UNIQUE INDEX IF NOT EXISTS "User_loginId_key" ON "User"("loginId")`
+  );
+  await prisma.$executeRawUnsafe(
+    `CREATE UNIQUE INDEX IF NOT EXISTS "User_loginIdLower_key" ON "User"("loginIdLower")`
+  );
+
   // Migrate common_manager_auth setting if it still references legacy email
   try {
     const settingRows = await prisma.$queryRawUnsafe<Array<{ key: string; value: string }>>(
@@ -120,7 +133,7 @@ async function main() {
     // Ignore if SystemSetting table is absent or contains invalid JSON
   }
 
-  console.log(`[migrate-login-id] Verified loginId for ${users.length} user(s).`);
+  console.log(`[migrate-login-id] Verified loginId & constraints for ${users.length} user(s).`);
 }
 
 main()
