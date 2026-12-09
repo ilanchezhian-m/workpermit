@@ -86,7 +86,7 @@ export function PermitWizardForm({
   const [formData, setFormData] = useState<PermitFormData>(
     initial?.formData ?? {
       emergencyContactNo: "",
-      mainGate: "Main Gate 1",
+      mainGate: "",
       supervisorMobileNo: "",
       mandoConcernedPerson: "",
       contractorsPerson: "",
@@ -342,6 +342,7 @@ export function PermitWizardForm({
                 </label>
                 <input
                   type="text"
+                  placeholder="Enter main gate"
                   value={formData.mainGate}
                   onChange={(e) => setFormData({ ...formData, mainGate: e.target.value })}
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 px-3 text-sm"
@@ -359,7 +360,7 @@ export function PermitWizardForm({
                   placeholder="Enter numbers only"
                   value={formData.supervisorMobileNo}
                   onChange={(e) =>
-                    setFormData({ ...formData, supervisorMobileNo: e.target.value })
+                    setFormData({ ...formData, supervisorMobileNo: e.target.value.replace(/\D/g, "") })
                   }
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 px-3 text-sm"
                 />
@@ -399,10 +400,16 @@ export function PermitWizardForm({
                   Contact Number (Mobile)
                 </label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  placeholder="Enter numbers only"
                   value={formData.contactNumberMobile}
                   onChange={(e) =>
-                    setFormData({ ...formData, contactNumberMobile: e.target.value })
+                    setFormData({
+                      ...formData,
+                      contactNumberMobile: e.target.value.replace(/\D/g, ""),
+                    })
                   }
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 px-3 text-sm"
                 />
