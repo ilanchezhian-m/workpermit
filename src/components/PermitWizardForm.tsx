@@ -73,13 +73,12 @@ export function PermitWizardForm({
   const router = useRouter();
   const dates = defaultDates();
 
+  void areas;
   const [step, setStep] = useState(0);
   const [assignedManagerId, setAssignedManagerId] = useState(
     initial?.assignedManagerId || defaultManagerId || managers[0]?.id || ""
   );
-  const [areaOfWork, setAreaOfWork] = useState(
-    initial?.areaOfWork || areas[0]?.name || ""
-  );
+  const [areaOfWork, setAreaOfWork] = useState(initial?.areaOfWork || "");
   const [validFrom, setValidFrom] = useState(initial?.validFrom || dates.from);
   const [validTo, setValidTo] = useState(initial?.validTo || dates.to);
   const [workTypes, setWorkTypes] = useState<WorkTypeKey[]>(initial?.workTypes || []);
@@ -269,17 +268,13 @@ export function PermitWizardForm({
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-600">
                   Area of Work *
                 </label>
-                <select
+                <input
+                  type="text"
+                  placeholder="Enter area of work"
                   value={areaOfWork}
                   onChange={(e) => setAreaOfWork(e.target.value)}
-                  className="min-h-[46px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
-                >
-                  {areas.map((a) => (
-                    <option key={a.id} value={a.name}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                  className="min-h-[46px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+                />
               </div>
 
               <div>
