@@ -63,8 +63,8 @@ function LoginForm() {
         data.mustChangePassword
           ? "/change-password"
           : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
-          ? nextPath
-          : String(data.redirectTo || "/");
+            ? nextPath
+            : String(data.redirectTo || "/");
       router.push(target);
       router.refresh();
     } catch {
@@ -99,8 +99,8 @@ function LoginForm() {
         data.mustChangePassword
           ? "/change-password"
           : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
-          ? nextPath
-          : data.redirectTo || "/manager";
+            ? nextPath
+            : data.redirectTo || "/manager";
       router.push(target);
       router.refresh();
     } catch {
@@ -129,8 +129,8 @@ function LoginForm() {
         data.mustChangePassword
           ? "/change-password"
           : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
-          ? nextPath
-          : data.redirectTo || "/";
+            ? nextPath
+            : data.redirectTo || "/";
       router.push(target);
       router.refresh();
     } catch {
@@ -156,8 +156,8 @@ function LoginForm() {
             {otpMode
               ? "Enter 6-digit OTP sent to your email"
               : managerSelectMode
-              ? "Select your Manager profile to open your dashboard"
-              : "Sign in with your Login ID (username) or registered email"}
+                ? "Select your Manager profile to open your dashboard"
+                : "Sign in with your Login ID (username) or registered email"}
           </p>
         </div>
 
@@ -296,13 +296,7 @@ function LoginForm() {
           </form>
         )}
 
-        <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-          <div className="font-semibold text-slate-800">Demo Seed Logins (Password@123):</div>
-          <div className="mt-1 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-            <span>Worker: worker1</span>
-            <span>Manager: Manager2</span>
-          </div>
-        </div>
+
       </div>
     </div>
   );
