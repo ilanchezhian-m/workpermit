@@ -213,10 +213,10 @@ export function PermitWizardForm({
               type="button"
               onClick={() => setStep(idx)}
               className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-left text-xs font-semibold transition ${step === idx
-                  ? "border-blue-600 bg-blue-600 text-white"
-                  : idx < step
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                ? "border-blue-600 bg-blue-600 text-white"
+                : idx < step
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
                 }`}
             >
               {title}
@@ -353,7 +353,10 @@ export function PermitWizardForm({
                   Supervisor Mobile No
                 </label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  placeholder="Enter numbers only"
                   value={formData.supervisorMobileNo}
                   onChange={(e) =>
                     setFormData({ ...formData, supervisorMobileNo: e.target.value })
@@ -433,8 +436,8 @@ export function PermitWizardForm({
                     <label
                       key={wt.key}
                       className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm font-semibold transition ${active
-                          ? "border-blue-600 bg-blue-50 text-blue-900"
-                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        ? "border-blue-600 bg-blue-50 text-blue-900"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                         }`}
                     >
                       <input
