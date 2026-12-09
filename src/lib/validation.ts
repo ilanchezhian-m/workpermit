@@ -126,7 +126,7 @@ export const permitFormDataSchema = z.object({
   contactNumberMobile: z.string().trim().max(40).default(""),
   mandoSupervisorName: z.string().trim().max(120).default(""),
   numberOfPersonsCovered: z.coerce.number().int().min(0).max(500).default(1),
-  contractorName: z.string().trim().max(120).default("Anand"),
+  contractorName: z.string().trim().max(120).default(""),
   otherWorkTypeText: z.string().trim().max(200).default(""),
 
   workingAtHeight: z

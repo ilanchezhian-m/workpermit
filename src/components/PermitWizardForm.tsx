@@ -86,15 +86,15 @@ export function PermitWizardForm({
 
   const [formData, setFormData] = useState<PermitFormData>(
     initial?.formData ?? {
-      emergencyContactNo: "100 / +91-9800099999",
+      emergencyContactNo: "",
       mainGate: "Main Gate 1",
       supervisorMobileNo: "",
       mandoConcernedPerson: "",
-      contractorsPerson: workerName,
+      contractorsPerson: "",
       contactNumberMobile: "",
       mandoSupervisorName: "",
       numberOfPersonsCovered: 1,
-      contractorName: "Anand",
+      contractorName: "",
       otherWorkTypeText: "",
       workingAtHeight: {
         approxHeightMeters: "",
@@ -213,13 +213,12 @@ export function PermitWizardForm({
               key={title}
               type="button"
               onClick={() => setStep(idx)}
-              className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-left text-xs font-semibold transition ${
-                step === idx
+              className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-left text-xs font-semibold transition ${step === idx
                   ? "border-blue-600 bg-blue-600 text-white"
                   : idx < step
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-              }`}
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                }`}
             >
               {title}
             </button>
@@ -313,6 +312,7 @@ export function PermitWizardForm({
                 </label>
                 <input
                   type="text"
+                  placeholder="Enter contractor name"
                   value={formData.contractorName}
                   onChange={(e) =>
                     setFormData({ ...formData, contractorName: e.target.value })
@@ -326,10 +326,16 @@ export function PermitWizardForm({
                   Emergency Contact Number
                 </label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  placeholder="Enter numbers only"
                   value={formData.emergencyContactNo}
                   onChange={(e) =>
-                    setFormData({ ...formData, emergencyContactNo: e.target.value })
+                    setFormData({
+                      ...formData,
+                      emergencyContactNo: e.target.value.replace(/\D/g, ""),
+                    })
                   }
                   className="min-h-[46px] w-full rounded-lg border border-slate-300 px-3 text-sm"
                 />
@@ -377,10 +383,11 @@ export function PermitWizardForm({
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                  Contractor&apos;s Person
+                  Supervisor Name
                 </label>
                 <input
                   type="text"
+                  placeholder="Enter supervisor name"
                   value={formData.contractorsPerson}
                   onChange={(e) =>
                     setFormData({ ...formData, contractorsPerson: e.target.value })
@@ -405,7 +412,7 @@ export function PermitWizardForm({
 
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-slate-600">
-                  Mando Supervisor Name
+                  ESIC / INSURANCE NO
                 </label>
                 <input
                   type="text"
@@ -430,11 +437,10 @@ export function PermitWizardForm({
                   return (
                     <label
                       key={wt.key}
-                      className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm font-semibold transition ${
-                        active
+                      className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm font-semibold transition ${active
                           ? "border-blue-600 bg-blue-50 text-blue-900"
                           : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                      }`}
+                        }`}
                     >
                       <input
                         type="checkbox"
@@ -745,9 +751,8 @@ export function PermitWizardForm({
                 return (
                   <label
                     key={item}
-                    className={`flex min-h-[46px] cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm font-medium ${
-                      active ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-slate-50"
-                    }`}
+                    className={`flex min-h-[46px] cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm font-medium ${active ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-slate-50"
+                      }`}
                   >
                     <input
                       type="checkbox"
